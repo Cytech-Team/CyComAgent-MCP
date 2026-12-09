@@ -23,7 +23,7 @@ import (
 
 func registerDesktop(r *registry.Registry, stateDir string) {
 	must(r.Add(registry.Tool{
-		Name: "desktop_capture", Description: "Capture the selected target. agent_workspace captures the isolated Agent Workspace X11 display; current captures the physical desktop; auto prefers a running Agent Workspace. Returns native MCP image content and the saved local path.",
+		Name: "desktop_capture", Description: "Capture the selected target. On Android, uses the optional CyCom Accessibility companion service (no Shizuku, ADB or root); on desktop, uses the selected screenshot adapter. Returns native MCP image content and the saved local path.",
 		InputSchema: registry.ObjectSchema(map[string]any{
 			"output_path": registry.String("optional PNG output path; defaults under the runtime state directory"),
 			"target":      map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto prefers a running Agent Workspace and otherwise uses current; agent_workspace captures the isolated X11 desktop; current captures the physical desktop"},
@@ -31,20 +31,34 @@ func registerDesktop(r *registry.Registry, stateDir string) {
 		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) { return desktopCapture(ctx, raw, stateDir) },
 	}))
 	must(r.Add(registry.Tool{
-		Name: "desktop_input", Description: "Send input to the selected target. agent_workspace uses the isolated Agent Workspace X11 display and xdotool; current uses the active physical desktop adapters; auto prefers a running Agent Workspace and otherwise uses current.",
+		Name: "desktop_input", Description: "Send input to the selected target. Android uses the CyCom Accessibility companion for taps, text, navigation, long-press and swipe (no Shizuku, ADB or root). Desktop targets use native input adapters.",
 		InputSchema: registry.ObjectSchema(map[string]any{
-			"action":  map[string]any{"type": "string", "enum": []string{"text", "key", "click", "mouse_move", "scroll"}},
-			"target":  map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto prefers a running Agent Workspace and otherwise uses current; agent_workspace targets the isolated X11 desktop; current targets the physical desktop"},
-			"text":    registry.String("text to type"),
-			"key":     registry.String("key or key chord, adapter-specific names accepted"),
-			"button":  registry.Integer("mouse button; 1=left, 2=middle, 3=right"),
-			"x":       registry.Integer("absolute x coordinate"),
-			"y":       registry.Integer("absolute y coordinate"),
-			"delta_x": registry.Integer("horizontal scroll delta"),
-			"delta_y": registry.Integer("vertical scroll delta"),
+			"action":      map[string]any{"type": "string", "enum": []string{"text", "key", "click", "mouse_move", "scroll", "long_press", "swipe"}},
+			"target":      map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto prefers a running Agent Workspace and otherwise uses current; agent_workspace targets the isolated X11 desktop; current targets the physical desktop"},
+			"text":        registry.String("text to type"),
+			"key":         registry.String("key or key chord, adapter-specific names accepted"),
+			"button":      registry.Integer("mouse button; 1=left, 2=middle, 3=right"),
+			"x":           registry.Integer("absolute x coordinate"),
+			"y":           registry.Integer("absolute y coordinate"),
+			"delta_x":     registry.Integer("horizontal scroll delta"),
+			"delta_y":     registry.Integer("vertical scroll delta"),
+			"start_x":     registry.Integer("swipe start x coordinate (Android)"),
+			"start_y":     registry.Integer("swipe start y coordinate (Android)"),
+			"end_x":       registry.Integer("swipe end x coordinate (Android)"),
+			"end_y":       registry.Integer("swipe end y coordinate (Android)"),
+			"duration_ms": registry.Integer("gesture duration in milliseconds (Android)"),
 		}, []string{"action"}), Source: "core",
 		Handler: desktopInput,
 	}))
+	if runtime.GOOS == "android" {
+		must(r.Add(registry.Tool{Name: "android_accessibility_status", Description: "Check whether the no-Shizuku CyCom Accessibility companion is installed, enabled and reachable on this device.", InputSchema: registry.ObjectSchema(nil, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true}, Handler: func(context.Context, json.RawMessage) (any, error) {
+			_, status := androidAccessibilityStatus()
+			return status, nil
+		}}))
+		must(r.Add(registry.Tool{Name: "android_accessibility_tree", Description: "Read the current Android accessibility UI tree with visible labels, view IDs, bounds and clickability. Password values are omitted by the companion service.", InputSchema: registry.ObjectSchema(nil, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true}, Handler: func(ctx context.Context, _ json.RawMessage) (any, error) {
+			return androidAccessibilityTree(ctx)
+		}}))
+	}
 }
 
 func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string) (any, error) {
@@ -62,7 +76,9 @@ func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string) (
 		return nil, fmt.Errorf("unsupported capture target %q; supported targets are auto, agent_workspace, and current", in.Target)
 	}
 	if in.Target == "auto" {
-		if _, _, err := agentWorkspaceEnvironment(); err == nil {
+		if runtime.GOOS == "android" {
+			in.Target = "current"
+		} else if _, _, err := agentWorkspaceEnvironment(); err == nil {
 			in.Target = "agent_workspace"
 		} else {
 			in.Target = "current"
@@ -128,10 +144,8 @@ func screenshotCandidates(path string) []desktopCommandCandidate {
 		return out
 	}
 	if runtime.GOOS == "android" {
-		// Android exposes the framebuffer through the platform `screencap`
-		// binary. GOOS=android satisfies the linux build tag, so the desktop
-		// adapters below are compiled in but can never succeed on a phone.
-		add("android-screencap", "screencap", "-p", path)
+		// Android screen capture is handled by the opt-in Accessibility companion.
+		// A normal Termux app UID cannot use the platform screencap command.
 		return out
 	}
 	// Prefer desktop-integrated/portal-aware tools when installed, then generic
@@ -178,6 +192,9 @@ func filterScreenshotCandidates(candidates []desktopCommandCandidate, adapters .
 }
 
 func captureDesktopAdaptiveWithEnv(ctx context.Context, path string, env []string) (string, []string, error) {
+	if runtime.GOOS == "android" {
+		return captureAndroidAccessibility(ctx, path)
+	}
 	candidates := screenshotCandidates(path)
 	if isLabwcDesktopEnvironment(env) {
 		candidates = filterScreenshotCandidates(candidates, "grim")
@@ -239,15 +256,20 @@ func captureDesktopCandidates(ctx context.Context, path string, env []string, ca
 
 func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 	var in struct {
-		Action string `json:"action"`
-		Target string `json:"target"`
-		Text   string `json:"text"`
-		Key    string `json:"key"`
-		Button int    `json:"button"`
-		X      int    `json:"x"`
-		Y      int    `json:"y"`
-		DeltaX int    `json:"delta_x"`
-		DeltaY int    `json:"delta_y"`
+		Action     string `json:"action"`
+		Target     string `json:"target"`
+		Text       string `json:"text"`
+		Key        string `json:"key"`
+		Button     int    `json:"button"`
+		X          int    `json:"x"`
+		Y          int    `json:"y"`
+		DeltaX     int    `json:"delta_x"`
+		DeltaY     int    `json:"delta_y"`
+		StartX     int    `json:"start_x"`
+		StartY     int    `json:"start_y"`
+		EndX       int    `json:"end_x"`
+		EndY       int    `json:"end_y"`
+		DurationMS int    `json:"duration_ms"`
 	}
 	if err := decode(raw, &in); err != nil {
 		return nil, err
@@ -257,7 +279,9 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 		in.Target = "auto"
 	}
 	if in.Target == "auto" {
-		if _, _, err := agentWorkspaceEnvironment(); err == nil {
+		if runtime.GOOS == "android" {
+			in.Target = "current"
+		} else if _, _, err := agentWorkspaceEnvironment(); err == nil {
 			in.Target = "agent_workspace"
 		} else {
 			in.Target = "current"
@@ -281,7 +305,8 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 	request := desktopInputRequest{
 		Action: in.Action, Text: in.Text, Key: in.Key, Button: in.Button,
 		X: in.X, Y: in.Y, DeltaX: in.DeltaX, DeltaY: in.DeltaY,
-		HasPosition: hasX && hasY,
+		StartX: in.StartX, StartY: in.StartY, EndX: in.EndX, EndY: in.EndY,
+		DurationMS: in.DurationMS, HasPosition: hasX && hasY,
 	}
 	if isLabwcDesktopEnvironment(inputEnv) && runtime.GOOS == "linux" {
 		return desktopInputLabwc(ctx, request, inputEnv)
@@ -294,7 +319,7 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 		}
 	}
 	switch request.Action {
-	case "text", "key", "click", "mouse_move", "scroll":
+	case "text", "key", "click", "mouse_move", "scroll", "long_press", "swipe":
 	default:
 		return nil, fmt.Errorf("unsupported action %q", in.Action)
 	}
@@ -302,19 +327,15 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 		request.Button = 1
 	}
 
-	// Android injects input through the platform `input` command rather than
-	// through a compositor tool, so it gets its own adapter mapping. The
-	// Agent Workspace path above never applies here: there is no active Agent Workspace
-	// on a phone.
+	// Android input is routed through the explicitly enabled Accessibility companion.
+	// It does not depend on Shizuku, ADB, root, or the restricted platform input command.
 	if runtime.GOOS == "android" {
-		android, err := androidInputCandidates(request)
-		if err != nil {
-			return nil, err
-		}
-		candidates = android
-	} else {
-		addDesktopInputCandidates(request, add)
+		return androidAccessibilityInput(ctx, request)
 	}
+	if request.Action == "long_press" || request.Action == "swipe" {
+		return nil, fmt.Errorf("%s is supported only by the Android Accessibility adapter", request.Action)
+	}
+	addDesktopInputCandidates(request, add)
 
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("no compatible desktop input adapter found for action %q", in.Action)
@@ -404,6 +425,11 @@ type desktopInputRequest struct {
 	Y           int
 	DeltaX      int
 	DeltaY      int
+	StartX      int
+	StartY      int
+	EndX        int
+	EndY        int
+	DurationMS  int
 	HasPosition bool
 }
 

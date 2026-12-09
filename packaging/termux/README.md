@@ -38,3 +38,5 @@ Secrets are stored separately under `~/.config/cycomagent/` with mode `0600`; th
 ## Android limitations
 
 The installer cannot silently install Android add-on APKs or grant Android permissions/battery exemptions. For true reboot persistence, install the matching Termux:Boot add-on from the same source/signing family as Termux and launch it once. For assistant APIs, install the matching Termux:API add-on app and grant only the Android permissions you actually want. Set Termux and Termux:Boot battery mode to Unrestricted for the strongest non-root persistence.
+
+For screen capture, UI inspection, taps, long-press, and swipe gestures, install the optional CyCom Accessibility Bridge companion APK and explicitly enable its Accessibility service in Android Settings. This uses Android's AccessibilityService API and does not require Shizuku, ADB, USB debugging, or root. Android's screencap command is not a valid fallback for an ordinary Termux app UID. See android-accessibility/README.md.

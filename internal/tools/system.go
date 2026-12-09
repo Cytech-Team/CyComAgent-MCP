@@ -422,6 +422,13 @@ func capabilities(r *registry.Registry, deps systemDeps) map[string]any {
 		{"capability": "desktop.input", "adapter": "xdotool", "score": score(found["xdotool"], 80), "available": found["xdotool"]},
 		{"capability": "android.api", "adapter": "termux-api-bridge", "score": score(platform.HasAndroidAssistant() && found["termux-battery-status"], 90), "available": platform.HasAndroidAssistant() && found["termux-battery-status"]},
 	}
+	if runtime.GOOS == "android" {
+		accessibilityAvailable, accessibilityStatus := androidAccessibilityStatus()
+		adapters = append(adapters,
+			map[string]any{"capability": "desktop.capture", "adapter": "android-accessibility-service", "score": score(accessibilityAvailable, 110), "available": accessibilityAvailable, "status": accessibilityStatus, "shizuku_required": false},
+			map[string]any{"capability": "desktop.input", "adapter": "android-accessibility-service", "score": score(accessibilityAvailable, 110), "available": accessibilityAvailable, "status": accessibilityStatus, "shizuku_required": false},
+		)
+	}
 	sort.Strings(names)
 	return map[string]any{"tools": names, "binaries": found, "adapters": adapters, "desktop_runtime": desktopruntime.Detect(), "plugins": deps.Plugins.Names(), "targets": deps.Targets.List(), "root_broker": deps.Broker.Available(), "desktop_session_bridge": sessionStatus, "local_privilege_supported": platform.SupportsLocalPrivilege(), "android_device_root_support": func() string {
 		if platform.IsAndroidHybrid() {

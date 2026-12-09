@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">CyCom Accessibility Bridge</string>
+    <string name="accessibility_service_description">Allows CyComAgent to inspect and control the visible screen after you explicitly enable this service.</string>
+</resources>

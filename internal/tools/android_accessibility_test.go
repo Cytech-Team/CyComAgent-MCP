@@ -1,0 +1,124 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAndroidAccessibilityBridgeHealth(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/health" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+			t.Fatalf("Authorization = %q, want bearer token", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, "{\"ok\":true,\"service_enabled\":true,\"sdk\":35}")
+	}))
+	defer server.Close()
+
+	bridge := newAndroidAccessibilityBridge(server.URL, time.Second, "test-token")
+	status, err := bridge.status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status["service_enabled"] != true {
+		t.Fatalf("service_enabled = %v, want true", status["service_enabled"])
+	}
+}
+
+func TestAndroidAccessibilityBridgeCaptureWritesPNG(t *testing.T) {
+	png := []byte{137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/screenshot" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png)
+	}))
+	defer server.Close()
+
+	path := filepath.Join(t.TempDir(), "screen.png")
+	bridge := newAndroidAccessibilityBridge(server.URL, time.Second, "test-token")
+	adapter, failures, err := bridge.capture(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adapter != "android-accessibility-service" || len(failures) != 0 {
+		t.Fatalf("unexpected capture result: adapter=%q failures=%v", adapter, failures)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(png) {
+		t.Fatalf("saved screenshot does not match response")
+	}
+}
+
+func TestAndroidAccessibilityBridgeCaptureRejectsNonPNG(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprint(w, "not an image")
+	}))
+	defer server.Close()
+
+	_, _, err := newAndroidAccessibilityBridge(server.URL, time.Second, "test-token").capture(context.Background(), filepath.Join(t.TempDir(), "bad.png"))
+	if err == nil {
+		t.Fatal("expected invalid PNG error")
+	}
+}
+
+func TestAndroidAccessibilityBridgeInputEncodesSwipe(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/gesture" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, "{\"ok\":true,\"adapter\":\"android-accessibility-service\",\"action\":\"swipe\"}")
+	}))
+	defer server.Close()
+
+	bridge := newAndroidAccessibilityBridge(server.URL, time.Second, "test-token")
+	_, err := bridge.input(context.Background(), desktopInputRequest{
+		Action: "swipe", StartX: 10, StartY: 20, EndX: 100, EndY: 200, DurationMS: 300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["action"] != "swipe" || got["start_x"] != float64(10) || got["end_y"] != float64(200) {
+		t.Fatalf("unexpected swipe payload: %#v", got)
+	}
+}
+
+func TestAndroidAccessibilityBridgeInputRejectsTapWithoutCoordinates(t *testing.T) {
+	bridge := newAndroidAccessibilityBridge("http://127.0.0.1:1", time.Second)
+	_, err := bridge.input(context.Background(), desktopInputRequest{Action: "click"})
+	if err == nil {
+		t.Fatal("expected tap coordinate validation error")
+	}
+}
+
+func TestAndroidAccessibilityBridgeRequiresToken(t *testing.T) {
+	bridge := newAndroidAccessibilityBridge("http://127.0.0.1:1", time.Second)
+	_, err := bridge.status(context.Background())
+	if err == nil {
+		t.Fatal("expected missing-token error")
+	}
+	if !strings.Contains(err.Error(), "Copy API token") {
+		t.Fatalf("missing-token error lacks setup instructions: %v", err)
+	}
+}
