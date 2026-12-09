@@ -467,7 +467,7 @@ public final class CyComAccessibilityService extends AccessibilityService {
         return result;
     }
 
-    private JSONObject performGlobalKey(String key) {
+    private JSONObject performGlobalKey(String key) throws Exception {
         int action;
         switch (key.trim().toLowerCase(Locale.ROOT)) {
             case "home": action = GLOBAL_ACTION_HOME; break;
