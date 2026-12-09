@@ -139,6 +139,11 @@ func (b *androidAccessibilityBridge) input(ctx context.Context, in desktopInputR
 			return nil, fmt.Errorf("Android long_press requires x and y coordinates")
 		}
 		payload = map[string]any{"action": "long_press", "x": in.X, "y": in.Y, "duration_ms": in.DurationMS}
+	case "drag":
+		if in.StartX == in.EndX && in.StartY == in.EndY {
+			return nil, fmt.Errorf("Android drag requires different start and end coordinates")
+		}
+		payload = map[string]any{"action": "drag", "start_x": in.StartX, "start_y": in.StartY, "end_x": in.EndX, "end_y": in.EndY, "hold_ms": in.HoldMS, "duration_ms": in.DurationMS}
 	case "swipe":
 		if in.StartX == in.EndX && in.StartY == in.EndY {
 			return nil, fmt.Errorf("Android swipe requires different start and end coordinates")

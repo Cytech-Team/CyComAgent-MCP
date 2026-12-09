@@ -222,7 +222,8 @@ public final class CyComAccessibilityService extends AccessibilityService {
 
         JSONObject input = new JSONObject(new String(body, StandardCharsets.UTF_8));
         if ("/gesture".equals(path)) {
-            JSONObject result = performGesture(input);
+            JSONObject result = "drag".equals(input.optString("action"))
+                ? performDrag(input) : performGesture(input);
             respondJSON(client, result.optBoolean("ok") ? 200 : 400, result);
         } else if ("/key".equals(path)) {
             JSONObject result = performGlobalKey(input.optString("key", ""));
@@ -300,6 +301,97 @@ public final class CyComAccessibilityService extends AccessibilityService {
         return image.get();
     }
 
+    private JSONObject performDrag(JSONObject input) throws Exception {
+        float startX = (float) input.optDouble("start_x", -1);
+        float startY = (float) input.optDouble("start_y", -1);
+        float endX = (float) input.optDouble("end_x", -1);
+        float endY = (float) input.optDouble("end_y", -1);
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        if (startX < 0 || startY < 0 || endX < 0 || endY < 0 ||
+            startX >= metrics.widthPixels || endX >= metrics.widthPixels ||
+            startY >= metrics.heightPixels || endY >= metrics.heightPixels) {
+            return error("drag coordinates must be within the display bounds");
+        }
+        if (startX == endX && startY == endY) {
+            return error("drag requires different start and end coordinates");
+        }
+
+        int holdDuration = Math.max(400, Math.min(input.optInt("hold_ms", 650), 1600));
+        int dragDuration = Math.max(100, Math.min(input.optInt("duration_ms", 450), 4000));
+        float anchorX = startX + 0.01f;
+        float anchorY = startY + 0.01f;
+
+        Path holdPath = new Path();
+        holdPath.moveTo(startX, startY);
+        holdPath.lineTo(anchorX, anchorY);
+        GestureDescription.StrokeDescription holdStroke =
+            new GestureDescription.StrokeDescription(holdPath, 0, holdDuration, true);
+        GestureDescription holdGesture = new GestureDescription.Builder()
+            .addStroke(holdStroke)
+            .build();
+
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<Boolean> completed = new AtomicReference<>(false);
+        AtomicReference<String> failure = new AtomicReference<>();
+        mainHandler.post(() -> {
+            boolean dispatched = dispatchGesture(holdGesture, new GestureResultCallback() {
+                @Override
+                public void onCompleted(GestureDescription description) {
+                    try {
+                        Path dragPath = new Path();
+                        dragPath.moveTo(anchorX, anchorY);
+                        dragPath.lineTo(endX, endY);
+                        GestureDescription.StrokeDescription continuation =
+                            holdStroke.continueStroke(dragPath, 0, dragDuration, false);
+                        GestureDescription dragGesture = new GestureDescription.Builder()
+                            .addStroke(continuation)
+                            .build();
+                        boolean dragDispatched = dispatchGesture(dragGesture, new GestureResultCallback() {
+                            @Override
+                            public void onCompleted(GestureDescription description) {
+                                completed.set(true);
+                                done.countDown();
+                            }
+
+                            @Override
+                            public void onCancelled(GestureDescription description) {
+                                failure.set("Android cancelled the drag movement");
+                                done.countDown();
+                            }
+                        }, mainHandler);
+                        if (!dragDispatched) {
+                            failure.set("Android rejected the drag movement");
+                            done.countDown();
+                        }
+                    } catch (Exception e) {
+                        failure.set(e.toString());
+                        done.countDown();
+                    }
+                }
+
+                @Override
+                public void onCancelled(GestureDescription description) {
+                    failure.set("Android cancelled the long-press phase of the drag");
+                    done.countDown();
+                }
+            }, mainHandler);
+            if (!dispatched) {
+                failure.set("Android rejected the long-press phase of the drag");
+                done.countDown();
+            }
+        });
+
+        if (!done.await(12, TimeUnit.SECONDS)) return error("drag timed out");
+        if (!completed.get()) {
+            return error(failure.get() == null ? "drag did not complete" : failure.get());
+        }
+        JSONObject result = new JSONObject();
+        result.put("ok", true);
+        result.put("adapter", "android-accessibility-service");
+        result.put("action", "drag");
+        return result;
+    }
+
     private JSONObject performGesture(JSONObject input) throws Exception {
         String action = input.optString("action", "");
         float x = (float) input.optDouble("x", 0);
@@ -316,8 +408,19 @@ public final class CyComAccessibilityService extends AccessibilityService {
             path.lineTo(x, y + 0.1f);
             duration = duration <= 0 ? 850 : duration;
         } else if ("swipe".equals(action)) {
-            path.moveTo((float) input.optDouble("start_x", 0), (float) input.optDouble("start_y", 0));
-            path.lineTo((float) input.optDouble("end_x", 0), (float) input.optDouble("end_y", 0));
+            float startX = (float) input.optDouble("start_x", -1);
+            float startY = (float) input.optDouble("start_y", -1);
+            float endX = (float) input.optDouble("end_x", -1);
+            float endY = (float) input.optDouble("end_y", -1);
+            DisplayMetrics metrics = getResources().getDisplayMetrics();
+            if (startX < 0 || startY < 0 || endX < 0 || endY < 0 ||
+                startX >= metrics.widthPixels || endX >= metrics.widthPixels ||
+                startY >= metrics.heightPixels || endY >= metrics.heightPixels ||
+                (startX == endX && startY == endY)) {
+                return error("swipe coordinates must be different and within the display bounds");
+            }
+            path.moveTo(startX, startY);
+            path.lineTo(endX, endY);
             duration = duration <= 0 ? 450 : duration;
         } else if ("scroll".equals(action)) {
             DisplayMetrics metrics = getResources().getDisplayMetrics();

@@ -6,7 +6,7 @@ An optional companion app for CyComAgent-MCP on Android 11 (API 30) or later.
 
 - Screenshot capture through Android AccessibilityService.takeScreenshot.
 - Visible accessibility UI-tree inspection (password values are redacted).
-- Tap, long-press, swipe, and scroll gestures.
+- Tap, long-press, drag (hold-then-move), swipe, and scroll gestures.
 - Home, Back, Recents, Notifications, and Quick Settings navigation.
 - Text entry into the currently focused editable control.
 

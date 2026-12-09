@@ -31,9 +31,9 @@ func registerDesktop(r *registry.Registry, stateDir string) {
 		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) { return desktopCapture(ctx, raw, stateDir) },
 	}))
 	must(r.Add(registry.Tool{
-		Name: "desktop_input", Description: "Send input to the selected target. Android uses the CyCom Accessibility companion for taps, text, navigation, long-press and swipe (no Shizuku, ADB or root). Desktop targets use native input adapters.",
+		Name: "desktop_input", Description: "Send input to the selected target. Android uses the CyCom Accessibility companion for taps, text, navigation, long-press, swipe and continuous drag (no Shizuku, ADB or root). Desktop targets use native input adapters.",
 		InputSchema: registry.ObjectSchema(map[string]any{
-			"action":      map[string]any{"type": "string", "enum": []string{"text", "key", "click", "mouse_move", "scroll", "long_press", "swipe"}},
+			"action":      map[string]any{"type": "string", "enum": []string{"text", "key", "click", "mouse_move", "scroll", "long_press", "swipe", "drag"}},
 			"target":      map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto prefers a running Agent Workspace and otherwise uses current; agent_workspace targets the isolated X11 desktop; current targets the physical desktop"},
 			"text":        registry.String("text to type"),
 			"key":         registry.String("key or key chord, adapter-specific names accepted"),
@@ -47,6 +47,7 @@ func registerDesktop(r *registry.Registry, stateDir string) {
 			"end_x":       registry.Integer("swipe end x coordinate (Android)"),
 			"end_y":       registry.Integer("swipe end y coordinate (Android)"),
 			"duration_ms": registry.Integer("gesture duration in milliseconds (Android)"),
+			"hold_ms":     registry.Integer("hold duration before an Android drag (milliseconds)"),
 		}, []string{"action"}), Source: "core",
 		Handler: desktopInput,
 	}))
@@ -270,6 +271,7 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 		EndX       int    `json:"end_x"`
 		EndY       int    `json:"end_y"`
 		DurationMS int    `json:"duration_ms"`
+		HoldMS     int    `json:"hold_ms"`
 	}
 	if err := decode(raw, &in); err != nil {
 		return nil, err
@@ -306,7 +308,7 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 		Action: in.Action, Text: in.Text, Key: in.Key, Button: in.Button,
 		X: in.X, Y: in.Y, DeltaX: in.DeltaX, DeltaY: in.DeltaY,
 		StartX: in.StartX, StartY: in.StartY, EndX: in.EndX, EndY: in.EndY,
-		DurationMS: in.DurationMS, HasPosition: hasX && hasY,
+		DurationMS: in.DurationMS, HoldMS: in.HoldMS, HasPosition: hasX && hasY,
 	}
 	if isLabwcDesktopEnvironment(inputEnv) && runtime.GOOS == "linux" {
 		return desktopInputLabwc(ctx, request, inputEnv)
@@ -319,7 +321,7 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 		}
 	}
 	switch request.Action {
-	case "text", "key", "click", "mouse_move", "scroll", "long_press", "swipe":
+	case "text", "key", "click", "mouse_move", "scroll", "long_press", "swipe", "drag":
 	default:
 		return nil, fmt.Errorf("unsupported action %q", in.Action)
 	}
@@ -332,7 +334,7 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 	if runtime.GOOS == "android" {
 		return androidAccessibilityInput(ctx, request)
 	}
-	if request.Action == "long_press" || request.Action == "swipe" {
+	if request.Action == "long_press" || request.Action == "swipe" || request.Action == "drag" {
 		return nil, fmt.Errorf("%s is supported only by the Android Accessibility adapter", request.Action)
 	}
 	addDesktopInputCandidates(request, add)
@@ -430,6 +432,7 @@ type desktopInputRequest struct {
 	EndX        int
 	EndY        int
 	DurationMS  int
+	HoldMS      int
 	HasPosition bool
 }
 

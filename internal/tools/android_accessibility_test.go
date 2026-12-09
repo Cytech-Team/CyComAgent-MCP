@@ -122,3 +122,26 @@ func TestAndroidAccessibilityBridgeRequiresToken(t *testing.T) {
 		t.Fatalf("missing-token error lacks setup instructions: %v", err)
 	}
 }
+
+func TestAndroidAccessibilityBridgeInputEncodesDrag(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true,"adapter":"android-accessibility-service","action":"drag"}`)
+	}))
+	defer server.Close()
+
+	bridge := newAndroidAccessibilityBridge(server.URL, time.Second, "test-token")
+	_, err := bridge.input(context.Background(), desktopInputRequest{
+		Action: "drag", StartX: 20, StartY: 30, EndX: 300, EndY: 500, HoldMS: 700, DurationMS: 400,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["action"] != "drag" || got["hold_ms"] != float64(700) || got["end_y"] != float64(500) {
+		t.Fatalf("unexpected drag payload: %#v", got)
+	}
+}
