@@ -47,6 +47,11 @@ func OpenBeneath(root *os.File, relative string, flags uint64, mode uint64) (*os
 	}
 	how := linuxOpenHow{Flags: flags | uint64(syscall.O_CLOEXEC), Mode: mode, Resolve: resolveBeneath | resolveNoMagicLinks | resolveNoSymlinks}
 	fd, _, errno := syscall.Syscall6(linuxSYSOpenat2, root.Fd(), uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&how)), unsafe.Sizeof(how), 0, 0)
+	if errno == syscall.ENOSYS {
+		// Pre-5.6 kernels have no openat2 syscall. Fail closed here, but let
+		// callers classify the error so optional features can degrade.
+		return nil, fmt.Errorf("openat2 receiver reference (fail closed): %w", ErrOpenat2Unsupported)
+	}
 	if errno != 0 {
 		return nil, fmt.Errorf("openat2 receiver reference (fail closed): %w", errno)
 	}

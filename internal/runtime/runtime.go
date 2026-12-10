@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	goruntime "runtime"
@@ -122,7 +124,16 @@ func New(cfg Config) (*Runtime, error) {
 	fc := federation.New(tm, identity)
 	rjl, err := remotejobs.Open(cfg.StateDir)
 	if err != nil {
-		return nil, fmt.Errorf("remote job ledger: %w", err)
+		if errors.Is(err, remotejobs.ErrOpenat2Unsupported) {
+			// Older kernels (Android/Linux < 5.6) lack openat2. The ledger is
+			// required only for federation remote jobs, so disable that surface
+			// instead of refusing to start the entire runtime. There is
+			// deliberately no weaker openat fallback.
+			log.Printf("remote job ledger unavailable (openat2 unsupported); federation remote jobs disabled")
+			rjl = nil
+		} else {
+			return nil, fmt.Errorf("remote job ledger: %w", err)
+		}
 	}
 	tools.Register(reg, tools.Dependencies{Jobs: jm, Broker: root, Plugins: pm, State: st, Targets: tm, Audit: al, Policy: pe, StateDir: cfg.StateDir, Version: cfg.Version, Session: session, Sessions: sm, Workflows: wf, Fleet: fm, Federation: fc, Identity: identity, RemoteJobs: rjl})
 	if pe.Snapshot().AllowExternalPlugins {

@@ -21,7 +21,12 @@ var (
 	ErrConflict   = errors.New("idempotency key already exists with a different payload")
 	ErrNotFound   = errors.New("remote job request not found")
 	ErrTransition = errors.New("invalid remote job state transition")
-	validID       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	// ErrOpenat2Unsupported reports that the kernel cannot provide the
+	// descriptor-relative path resolution required by the ledger's private
+	// state store. Callers may disable federation remote jobs, but must not
+	// substitute a weaker openat-based fallback.
+	ErrOpenat2Unsupported = errors.New("openat2 descriptor resolution is unsupported on this kernel")
+	validID               = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 )
 
 type Record struct {
