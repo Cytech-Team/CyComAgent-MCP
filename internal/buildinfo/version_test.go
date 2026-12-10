@@ -6,7 +6,7 @@ import (
 )
 
 func TestVersionSource(t *testing.T) {
-	if got := Version(); got != "0.4.8-isolated-desktop-dev" {
+	if got := Version(); got != "0.4.9-android-accessibility-dev" {
 		t.Fatalf("Version()=%q", got)
 	}
 	if got := FullVersion(); !strings.HasPrefix(got, Version()) {

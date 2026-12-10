@@ -4,7 +4,7 @@
 
 CyComAgent-MCP is an AI-native computer runtime that exposes a real machine — and optional remote machines — as a compact set of composable MCP primitives. The model supplies the reasoning; CyComAgent supplies filesystem, process, persistent job, service, network, desktop, durable state, multi-machine target, policy, audit, plugin, and privileged-execution capabilities.
 
-`v0.4.8-isolated-desktop-dev` adds an isolated Linux AI desktop runtime and capability negotiation. CyCom can route input to a dedicated headless Wayland compositor instead of the user desktop, while retaining the v0.4.7 login-session execution routing, optional Linux Any App bridge, macOS, Termux, and Windows paths. This is the source development version; the curl bootstrap continues to install the latest published release until new release assets are published.
+`v0.4.9-android-accessibility-dev` ships the optional no-Shizuku Android Accessibility Bridge companion APK in the unified release, adds `cycom accessibility`, and gates screen capture, UI-tree access and UI input behind explicit policy with an optional foreground-app allowlist. It retains the v0.4.8 isolated Linux desktop runtime, the v0.4.7 login-session execution routing, the optional Linux Any App bridge, macOS, Termux, and Windows paths. This is the source development version; the curl bootstrap continues to install the latest published release until new release assets are published.
 
 ## Quick start
 

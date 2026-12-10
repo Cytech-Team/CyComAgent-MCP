@@ -1,9 +1,13 @@
 # Changelog
 
-## 0.4.8-isolated-desktop-dev (source)
+## 0.4.9-android-accessibility-dev (source)
 
 - Ship the optional Android Accessibility Bridge companion APK with unified releases (`cycom-accessibility.apk`, checksummed), add stable release signing via repository secrets, and provide `cycom accessibility status|tree|setup|install` for on-device setup.
 - Gate Android screen capture, UI-tree inspection and UI input behind `allow_android_accessibility=false` by default, with an optional `android_accessibility_packages` foreground-package allowlist; no Shizuku, ADB, USB debugging, or root is required.
+- Add an authenticated companion `GET /foreground` endpoint plus per-node `package` and root `foreground_package` in the UI tree so the runtime can enforce the allowlist and callers can filter locally.
+
+## 0.4.8-isolated-desktop-dev (source)
+
 - Add one-line installers/updaters for `cycom`: `scripts/install-cycom.sh` (Termux/Linux/macOS, `--agent` also installs CyComAgent) and `platform/windows/Install-Cycom.ps1`; release now also ships `cycom-macos-*` and `cycom-windows-amd64.exe`.
 - Add `cycom`, a single cross-platform operations CLI (`cmd/cycom`) for Termux (runit), Linux (systemd), macOS (launchd) and Windows (Scheduled Task): `detect`, `status`, `doctor`, `start|stop|restart|enable|disable`, `logs`, `tools`, `call`, `config`, `health`, `boot`, `update`, `repair`, plus shortcut commands over the MCP tools (`exec`, `jobs`, `ls`, `cat`, `target`, `state`, `audit`, `net`, `completion`, ...); `status` shows service/boot/health. `cycom update` also updates the `cycom` binary itself from the `cycom-linux-amd64`/`cycom-android-arm64` release assets (checksum-verified; optional so older releases still work). Build with `make build-cli` or `make build-cli-all`.
 - Add desktop runtime capability negotiation for Wayland, X11, macOS, and explicit global fallbacks.
