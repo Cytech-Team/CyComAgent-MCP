@@ -6,6 +6,16 @@ CyComAgent-MCP is an AI-native computer runtime that exposes a real machine — 
 
 `v0.4.8-isolated-desktop-dev` adds an isolated Linux AI desktop runtime and capability negotiation. CyCom can route input to a dedicated headless Wayland compositor instead of the user desktop, while retaining the v0.4.7 login-session execution routing, optional Linux Any App bridge, macOS, Termux, and Windows paths. This is the source development version; the curl bootstrap continues to install the latest published release until new release assets are published.
 
+## Quick start
+
+```sh
+# Termux / Linux / macOS: install the cycom CLI + CyComAgent, then check it
+curl -fsSL https://raw.githubusercontent.com/Cytech-Team/CyComAgent-MCP/main/scripts/install-cycom.sh | sh -s -- --agent
+cycom doctor && cycom status
+```
+
+Windows and details: see [`cycom` operations CLI](#cycom-operations-cli-termux--linux--macos--windows). Run the same line again to update.
+
 ## What “Full Power” means
 
 Full Power does **not** mean hard-coding hundreds of application workflows. It means the runtime gives an AI enough generic primitives to build its own workflow from observations:
@@ -311,11 +321,13 @@ It checks modern MCP, tool catalog, stdin execution, local target routing, durab
 
 ## `cycom` operations CLI (Termux / Linux / macOS / Windows)
 
-`cycom` is one static Go binary that manages and talks to the local CyComAgent runtime on every supported host. It picks the right service backend automatically: systemd (`cycomagent@USER.service`), runit on Termux, launchd on macOS, and the `CyComAgent Windows Bridge` Scheduled Task on Windows.
+`cycom` is one static Go binary that manages and talks to the local CyComAgent runtime on every supported host. It picks the service backend automatically: systemd (`cycomagent@USER.service`) on Linux, runit on Termux, launchd on macOS, and the `CyComAgent Windows Bridge` Scheduled Task on Windows.
 
-### One-line install / update
+> Not to be confused with the `./cycom` bash script in a source checkout, which only builds/tests/releases the project.
 
-Run the same line again to update (the checksum is verified; an existing `cycom` in `PATH` is replaced in place):
+### Install / update (one line)
+
+Run the same line again to update. The download is verified against the release's `SHA256SUMS-sync` and an existing `cycom` in `PATH` is replaced in place; a checksum mismatch aborts without installing anything.
 
 ```sh
 # Termux / Linux / macOS
@@ -326,33 +338,52 @@ curl -fsSL https://raw.githubusercontent.com/Cytech-Team/CyComAgent-MCP/main/scr
 ```
 
 ```powershell
-# Windows (no admin needed; installs to %LOCALAPPDATA%\CyCom\bin and adds it to your user PATH)
+# Windows (no admin; installs to %LOCALAPPDATA%\CyCom\bin and adds it to your user PATH)
 irm https://raw.githubusercontent.com/Cytech-Team/CyComAgent-MCP/main/platform/windows/Install-Cycom.ps1 | iex
 ```
 
-It picks the right binary for the host and installs to `$PREFIX/bin` (Termux), `/usr/local/bin` (root) or `~/.local/bin`; override with `CYCOM_INSTALL_DIR`. If no published release carries a `cycom` asset yet, it falls back to `go install github.com/Cytech-Team/CyComAgent-MCP/cmd/cycom@main` when Go is available. A checksum mismatch aborts without installing. After that, `cycom update` keeps both `cycom` and `cycomagent` current.
+| Host | Installs to | Release asset |
+|---|---|---|
+| Termux (arm64) | `$PREFIX/bin` | `cycom-android-arm64` |
+| Linux amd64 | `/usr/local/bin` (root) or `~/.local/bin` | `cycom-linux-amd64` |
+| macOS arm64 / amd64 | `/usr/local/bin` (root) or `~/.local/bin` | `cycom-macos-arm64` / `cycom-macos-amd64` |
+| Windows amd64 | `%LOCALAPPDATA%\CyCom\bin` | `cycom-windows-amd64.exe` |
+
+Environment: `CYCOM_INSTALL_DIR`, `CYCOM_RELEASE_CHANNEL=prerelease|stable` (default `prerelease`), `CYCOM_RELEASE_TAG`, `CYCOM_UPSTREAM_REPO`.
+
+**If no published release has a `cycom` asset yet**, the installer falls back to `go install github.com/Cytech-Team/CyComAgent-MCP/cmd/cycom@main`, which needs Go (Termux: `pkg install golang`; Debian/Ubuntu: `apt install golang`). Releases tagged after the CLI landed ship the prebuilt assets and need no Go.
+
+Troubleshooting:
+
+- `404` right after something was merged: GitHub's raw CDN caches misses for a few minutes. Retry shortly, or pin a commit: `.../CyComAgent-MCP/<commit-sha>/scripts/install-cycom.sh`.
+- `not in PATH` warning: add the printed `export PATH=...` line to your shell profile.
+- `not writable`: re-run with `sudo`, or set `CYCOM_INSTALL_DIR` to a directory you own.
 
 Build from source instead:
 
 ```sh
 make build-cli            # dist/cycom for this host
 make build-cli-all        # Linux amd64, Termux arm64, macOS arm64/amd64, Windows amd64
-
-cycom detect              # platform, service manager, endpoint
-cycom status              # runtime health + key stats
-cycom doctor              # PASS/WARN/FAIL checks; exit 1 on failure
-cycom start|stop|restart
-cycom boot enable|disable  # autostart on boot/login (same as enable/disable)
-cycom health              # raw /health JSON
-cycom update              # update cycomagent AND cycom itself (SHA-256 verified), then restart (Termux, Linux)
-cycom repair              # restart, wait for health, run doctor
-cycom logs -n 200 -f
-cycom tools [filter]      # list MCP tools
-cycom call system_info '{}'
-echo '{"path":"/tmp"}' | cycom call fs_list -
 ```
 
-Shortcuts over the runtime's MCP tools (every call is audit-logged as `cycom cli`):
+### Commands
+
+Service and diagnostics:
+
+```sh
+cycom detect               # platform, service manager, endpoint
+cycom status               # service / runtime / MCP / health / boot tree
+cycom doctor               # PASS/WARN/FAIL checks; exit 1 on failure
+cycom start|stop|restart
+cycom boot enable|disable  # autostart on boot/login (same as enable/disable)
+cycom health               # raw /health JSON, exit 1 if down
+cycom logs -n 200 -f
+cycom repair               # restart, wait for health, run doctor
+cycom update               # update cycomagent AND cycom itself (SHA-256 verified), then restart (Termux, Linux)
+cycom version
+```
+
+Shortcuts over the runtime's MCP tools (every call is audit-logged as `cycom cli`, and the runtime's policy still applies):
 
 ```sh
 cycom exec -C /srv --sudo 'systemctl restart nginx'   # mirrors the remote exit code
@@ -361,13 +392,24 @@ cycom ls -a /etc ; cycom cat /etc/hostname ; echo hi | cycom write /tmp/x - ; cy
 cycom sys ; cycom caps ; cycom policy ; cycom audit -n 50 ; cycom net get https://example.com
 cycom targets ; cycom target add home nam@100.64.0.2:22 -i ~/.ssh/id_ed25519 ; cycom target run home uptime
 cycom state put app flag true ; cycom state get app flag
-cycom open                # print/open Mission Control
-cycom completion bash     # also zsh, fish, powershell
+cycom tools [filter] ; cycom call system_info '{}' ; echo '{"path":"/tmp"}' | cycom call fs_list -
+cycom open                 # print/open Mission Control
+cycom completion bash      # also zsh, fish, powershell
 ```
 
-`cycom help` lists every command; `--json` gives machine-readable output.
+`cycom help` lists every command. `--json` gives machine-readable output where supported.
 
-Endpoint and token resolve from `--url/--token`, then `CYCOM_BASE_URL`/`CYCOM_ADDR`/`CYCOM_TOKEN`, then installer files (`~/.config/cycomagent/token`, `/etc/cycomagent/USER.env`, Windows `bridge.token`). The Windows bridge defaults to `http://127.0.0.1:7332`; everything else to `http://127.0.0.1:7331`. Linux system-unit actions use `sudo` automatically when not root. `cycom update` runs the installer's `update-on-start.sh` with `CYCOM_UPDATE_CLI=1`, so the `cycom-linux-amd64` / `cycom-android-arm64` release assets are verified against `SHA256SUMS-sync` and swapped in atomically over the running binary. Releases published before this feature have no `cycom` asset; the runtime still updates and `cycom` is left alone. The service start-up updater also refreshes an already-installed `cycom`. `scripts/test-update-cli.sh` tests this offline. This is separate from the `./cycom` source-checkout build script.
+### Configuration
+
+Endpoint and token resolve from `--url` / `--token`, then `CYCOM_BASE_URL` / `CYCOM_ADDR` / `CYCOM_TOKEN`, then installer files (`~/.config/cycomagent/token`, `/etc/cycomagent/USER.env`, Windows `bridge.token`). Defaults: `http://127.0.0.1:7331`, and `http://127.0.0.1:7332` for the Windows bridge. Linux system-unit actions use `sudo` automatically when not root. `cycom config` shows what was resolved.
+
+### How `cycom update` works
+
+It runs the installer's `update-on-start.sh` with `CYCOM_UPDATE_CLI=1`. The script verifies `cycomagent` and `cycom` against `SHA256SUMS-sync` and swaps them atomically, then `cycom update` restarts the service. A missing or bad `cycom` asset never blocks the runtime update, and releases published before the CLI have no `cycom` asset (the runtime still updates). The service start-up updater also refreshes an already-installed `cycom`. macOS and Windows have no self-updater yet: re-run the installer lines above.
+
+### Status and tests
+
+Verified: Go unit tests, offline installer/updater tests (`scripts/test-install-cycom.sh`, `scripts/test-update-cli.sh`), and a live run against the runtime on Linux. Not yet verified on real Termux, macOS or Windows hardware; the Windows bridge is a smaller PowerShell runtime, so some shortcuts (`exec`, `ls`, ...) may be unavailable there. Please report what `cycom doctor` prints on those hosts.
 
 ## Run on Termux (Android arm64)
 
