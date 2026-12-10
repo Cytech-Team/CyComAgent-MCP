@@ -313,6 +313,27 @@ It checks modern MCP, tool catalog, stdin execution, local target routing, durab
 
 `cycom` is one static Go binary that manages and talks to the local CyComAgent runtime on every supported host. It picks the right service backend automatically: systemd (`cycomagent@USER.service`), runit on Termux, launchd on macOS, and the `CyComAgent Windows Bridge` Scheduled Task on Windows.
 
+### One-line install / update
+
+Run the same line again to update (the checksum is verified; an existing `cycom` in `PATH` is replaced in place):
+
+```sh
+# Termux / Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/Cytech-Team/CyComAgent-MCP/main/scripts/install-cycom.sh | sh
+
+# ...and install/update CyComAgent itself in the same go
+curl -fsSL https://raw.githubusercontent.com/Cytech-Team/CyComAgent-MCP/main/scripts/install-cycom.sh | sh -s -- --agent
+```
+
+```powershell
+# Windows (no admin needed; installs to %LOCALAPPDATA%\CyCom\bin and adds it to your user PATH)
+irm https://raw.githubusercontent.com/Cytech-Team/CyComAgent-MCP/main/platform/windows/Install-Cycom.ps1 | iex
+```
+
+It picks the right binary for the host and installs to `$PREFIX/bin` (Termux), `/usr/local/bin` (root) or `~/.local/bin`; override with `CYCOM_INSTALL_DIR`. If no published release carries a `cycom` asset yet, it falls back to `go install github.com/Cytech-Team/CyComAgent-MCP/cmd/cycom@main` when Go is available. A checksum mismatch aborts without installing. After that, `cycom update` keeps both `cycom` and `cycomagent` current.
+
+Build from source instead:
+
 ```sh
 make build-cli            # dist/cycom for this host
 make build-cli-all        # Linux amd64, Termux arm64, macOS arm64/amd64, Windows amd64

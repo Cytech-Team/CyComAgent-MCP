@@ -96,12 +96,15 @@ sync-cli-assets:
 	mkdir -p dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-linux-amd64 ./cmd/cycom
 	CGO_ENABLED=0 GOOS=android GOARCH=arm64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-android-arm64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-macos-arm64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-macos-amd64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-windows-amd64.exe ./cmd/cycom
 
 sync-assets: sync-cli-assets
 	cp dist/cycomagent dist/cycomagent-linux-amd64
 	cp dist/cycomagent-root dist/cycomagent-root-linux-amd64
 	cp dist/cycomagent-termux-arm64 dist/cycomagent-android-arm64
-	sha256sum dist/cycomagent-linux-amd64 dist/cycomagent-root-linux-amd64 dist/cycomagent-android-arm64 dist/cycom-linux-amd64 dist/cycom-android-arm64 | sed 's#  dist/#  #' > dist/SHA256SUMS-sync
+	sha256sum dist/cycomagent-linux-amd64 dist/cycomagent-root-linux-amd64 dist/cycomagent-android-arm64 dist/cycom-linux-amd64 dist/cycom-android-arm64 dist/cycom-macos-arm64 dist/cycom-macos-amd64 dist/cycom-windows-amd64.exe | sed 's#  dist/#  #' > dist/SHA256SUMS-sync
 
 release-all: release release-termux release-windows release-macos sync-assets
 

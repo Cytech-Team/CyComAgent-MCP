@@ -2,6 +2,7 @@
 
 ## 0.4.8-isolated-desktop-dev (source)
 
+- Add one-line installers/updaters for `cycom`: `scripts/install-cycom.sh` (Termux/Linux/macOS, `--agent` also installs CyComAgent) and `platform/windows/Install-Cycom.ps1`; release now also ships `cycom-macos-*` and `cycom-windows-amd64.exe`.
 - Add `cycom`, a single cross-platform operations CLI (`cmd/cycom`) for Termux (runit), Linux (systemd), macOS (launchd) and Windows (Scheduled Task): `detect`, `status`, `doctor`, `start|stop|restart|enable|disable`, `logs`, `tools`, `call`, `config`, `health`, `boot`, `update`, `repair`, plus shortcut commands over the MCP tools (`exec`, `jobs`, `ls`, `cat`, `target`, `state`, `audit`, `net`, `completion`, ...); `status` shows service/boot/health. `cycom update` also updates the `cycom` binary itself from the `cycom-linux-amd64`/`cycom-android-arm64` release assets (checksum-verified; optional so older releases still work). Build with `make build-cli` or `make build-cli-all`.
 - Add desktop runtime capability negotiation for Wayland, X11, macOS, and explicit global fallbacks.
 - Add `desktop_input.target=headless` routing to the isolated CyCom AI Wayland compositor.

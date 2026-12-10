@@ -41,6 +41,9 @@ jobs:
           test -s dist/cycomagent-android-arm64
           test -s dist/cycom-linux-amd64
           test -s dist/cycom-android-arm64
+          test -s dist/cycom-macos-arm64
+          test -s dist/cycom-macos-amd64
+          test -s dist/cycom-windows-amd64.exe
           (cd dist && sha256sum -c SHA256SUMS-sync)
           find dist -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
       - name: Publish GitHub Release
