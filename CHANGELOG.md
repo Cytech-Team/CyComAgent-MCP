@@ -2,6 +2,7 @@
 
 ## 0.4.8-isolated-desktop-dev (source)
 
+- Add `cycom`, a single cross-platform operations CLI (`cmd/cycom`) for Termux (runit), Linux (systemd), macOS (launchd) and Windows (Scheduled Task): `detect`, `status`, `doctor`, `start|stop|restart|enable|disable`, `logs`, `tools`, `call`, `config`. Build with `make build-cli` or `make build-cli-all`.
 - Add desktop runtime capability negotiation for Wayland, X11, macOS, and explicit global fallbacks.
 - Add `desktop_input.target=headless` routing to the isolated CyCom AI Wayland compositor.
 - Use compositor-scoped virtual pointer/keyboard input for headless automation and fail closed instead of falling back to global uinput.

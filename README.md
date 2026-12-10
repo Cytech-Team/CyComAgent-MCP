@@ -309,6 +309,26 @@ Run the expanded Full Power smoke test:
 It checks modern MCP, tool catalog, stdin execution, local target routing, durable state, policy, audit, DNS-rebinding Origin protection, and legacy SSE probe compatibility.
 
 
+## `cycom` operations CLI (Termux / Linux / macOS / Windows)
+
+`cycom` is one static Go binary that manages and talks to the local CyComAgent runtime on every supported host. It picks the right service backend automatically: systemd (`cycomagent@USER.service`), runit on Termux, launchd on macOS, and the `CyComAgent Windows Bridge` Scheduled Task on Windows.
+
+```sh
+make build-cli            # dist/cycom for this host
+make build-cli-all        # Linux amd64, Termux arm64, macOS arm64/amd64, Windows amd64
+
+cycom detect              # platform, service manager, endpoint
+cycom status              # runtime health + key stats
+cycom doctor              # PASS/WARN/FAIL checks; exit 1 on failure
+cycom start|stop|restart|enable|disable
+cycom logs -n 200 -f
+cycom tools [filter]      # list MCP tools
+cycom call system_info '{}'
+echo '{"path":"/tmp"}' | cycom call fs_list -
+```
+
+Endpoint and token resolve from `--url/--token`, then `CYCOM_BASE_URL`/`CYCOM_ADDR`/`CYCOM_TOKEN`, then installer files (`~/.config/cycomagent/token`, `/etc/cycomagent/USER.env`, Windows `bridge.token`). The Windows bridge defaults to `http://127.0.0.1:7332`; everything else to `http://127.0.0.1:7331`. Linux system-unit actions use `sudo` automatically when not root. This is separate from the `./cycom` source-checkout build script.
+
 ## Run on Termux (Android arm64)
 
 From an unpacked Termux release:

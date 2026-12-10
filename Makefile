@@ -7,7 +7,7 @@ TERMUX_STAGE := .release-termux/CyComAgent-MCP
 MACOS_STAGE := .release-macos/CyComAgent-MCP
 RELEASE_NOTES := RELEASE_NOTES_v$(VERSION).md
 
-.PHONY: all test vet build build-termux build-termux-tunnel build-macos clean release release-termux release-windows release-macos sync-assets release-all
+.PHONY: all test vet build build-cli build-cli-all build-termux build-termux-tunnel build-macos clean release release-termux release-windows release-macos sync-assets release-all
 all: test build
 
 test:
@@ -20,6 +20,19 @@ build:
 	mkdir -p dist
 	CGO_ENABLED=0 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycomagent ./cmd/cycomagent
 	CGO_ENABLED=0 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycomagent-root ./cmd/cycomagent-root
+
+build-cli:
+	mkdir -p dist
+	CGO_ENABLED=0 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom ./cmd/cycom
+
+# Cross-build the cycom ops CLI for Termux, Linux, macOS and Windows.
+build-cli-all:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-linux-amd64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=android GOARCH=arm64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-termux-arm64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-macos-arm64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-macos-amd64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-windows-amd64.exe ./cmd/cycom
 
 build-termux:
 	mkdir -p dist
