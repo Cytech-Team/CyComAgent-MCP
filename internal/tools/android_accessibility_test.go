@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Cytech-Team/CyComAgent-MCP/internal/policy"
 )
 
 func TestAndroidAccessibilityBridgeHealth(t *testing.T) {
@@ -120,6 +122,52 @@ func TestAndroidAccessibilityBridgeRequiresToken(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "Copy API token") {
 		t.Fatalf("missing-token error lacks setup instructions: %v", err)
+	}
+}
+
+func TestAndroidAccessibilityBridgeForeground(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/foreground" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true,"package":"com.example.app"}`)
+	}))
+	defer server.Close()
+
+	pkg, err := newAndroidAccessibilityBridge(server.URL, time.Second, "test-token").foreground(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg != "com.example.app" {
+		t.Fatalf("foreground package = %q", pkg)
+	}
+}
+
+func TestCheckAndroidAccessibilityPolicy(t *testing.T) {
+	cfg, err := checkAndroidAccessibilityPolicy(nil)
+	if err != nil || !cfg.AllowAndroidAccessibility {
+		t.Fatalf("nil policy should be permissive for internal callers: cfg=%+v err=%v", cfg, err)
+	}
+
+	e, err := policy.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkAndroidAccessibilityPolicy(e); err == nil {
+		t.Fatal("expected Android accessibility to be denied by default")
+	}
+	cfg = e.Snapshot()
+	cfg.AllowAndroidAccessibility = true
+	data, _ := json.Marshal(cfg)
+	if err := os.WriteFile(e.File(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkAndroidAccessibilityPolicy(e); err != nil {
+		t.Fatalf("explicit opt-in should allow policy stage: %v", err)
 	}
 }
 

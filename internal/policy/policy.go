@@ -13,14 +13,16 @@ import (
 )
 
 type Config struct {
-	Mode                  string   `json:"mode"`
-	AllowTools            []string `json:"allow_tools,omitempty"`
-	DenyTools             []string `json:"deny_tools,omitempty"`
-	AllowPrivileged       bool     `json:"allow_privileged"`
-	AllowRemoteTargets    bool     `json:"allow_remote_targets"`
-	AllowExternalPlugins  bool     `json:"allow_external_plugins"`
-	AllowSensitiveAndroid bool     `json:"allow_sensitive_android"`
-	MaxExecTimeoutSeconds int      `json:"max_exec_timeout_seconds"`
+	Mode                         string   `json:"mode"`
+	AllowTools                   []string `json:"allow_tools,omitempty"`
+	DenyTools                    []string `json:"deny_tools,omitempty"`
+	AllowPrivileged              bool     `json:"allow_privileged"`
+	AllowRemoteTargets           bool     `json:"allow_remote_targets"`
+	AllowExternalPlugins         bool     `json:"allow_external_plugins"`
+	AllowSensitiveAndroid        bool     `json:"allow_sensitive_android"`
+	AllowAndroidAccessibility    bool     `json:"allow_android_accessibility"`
+	AndroidAccessibilityPackages []string `json:"android_accessibility_packages,omitempty"`
+	MaxExecTimeoutSeconds        int      `json:"max_exec_timeout_seconds"`
 }
 
 type Engine struct {
@@ -31,12 +33,13 @@ type Engine struct {
 
 func Default() Config {
 	return Config{
-		Mode:                  "full",
-		AllowPrivileged:       true,
-		AllowRemoteTargets:    true,
-		AllowExternalPlugins:  true,
-		AllowSensitiveAndroid: false,
-		MaxExecTimeoutSeconds: 3600,
+		Mode:                      "full",
+		AllowPrivileged:           true,
+		AllowRemoteTargets:        true,
+		AllowExternalPlugins:      true,
+		AllowSensitiveAndroid:     false,
+		AllowAndroidAccessibility: false,
+		MaxExecTimeoutSeconds:     3600,
 	}
 }
 
@@ -61,6 +64,7 @@ func (e *Engine) Snapshot() Config {
 	c := e.cfg
 	c.AllowTools = append([]string{}, c.AllowTools...)
 	c.DenyTools = append([]string{}, c.DenyTools...)
+	c.AndroidAccessibilityPackages = append([]string{}, c.AndroidAccessibilityPackages...)
 	return c
 }
 
@@ -156,6 +160,9 @@ func (e *Engine) BeforeCall(_ context.Context, tool string, args json.RawMessage
 	if isSensitiveAndroid(tool) && !cfg.AllowSensitiveAndroid {
 		return fmt.Errorf("policy denied sensitive Android capability %s; set allow_sensitive_android=true to opt in", tool)
 	}
+	if tool == "android_accessibility_tree" && !cfg.AllowAndroidAccessibility {
+		return fmt.Errorf("policy denied Android accessibility bridge; set allow_android_accessibility=true to opt in")
+	}
 	var obj map[string]any
 	_ = json.Unmarshal(args, &obj)
 	if v, _ := obj["privileged"].(bool); v && !cfg.AllowPrivileged {
@@ -214,6 +221,25 @@ func isSensitiveAndroid(tool string) bool {
 	switch tool {
 	case "assistant_sms_send", "assistant_phone_call", "assistant_camera_photo", "assistant_microphone_record", "assistant_contacts", "assistant_sms_list", "assistant_call_log":
 		return true
+	}
+	return false
+}
+
+// AndroidAccessibilityPackageAllowed reports whether package is permitted by
+// the configured allowlist. An empty allowlist permits every package once
+// Android accessibility has been explicitly enabled.
+func (c Config) AndroidAccessibilityPackageAllowed(pkg string) bool {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" {
+		return false
+	}
+	if len(c.AndroidAccessibilityPackages) == 0 {
+		return true
+	}
+	for _, pattern := range c.AndroidAccessibilityPackages {
+		if match(pattern, pkg) {
+			return true
+		}
 	}
 	return false
 }

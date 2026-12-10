@@ -119,6 +119,15 @@ func fakeRuntime(t *testing.T) *httptest.Server {
 		case "tools/list":
 			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"system_info","description":"Info"},{"name":"fs_read","description":"Read"}]}}`))
 		case "tools/call":
+			var call struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			json.Unmarshal(req.Params, &call)
+			if call.Name == "android_accessibility_status" {
+				w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"available\":true,\"adapter\":\"android-accessibility-service\",\"endpoint\":\"http://127.0.0.1:17331\",\"sdk\":34,\"width\":1080,\"height\":2400,\"policy_allowed\":true,\"packages\":[\"com.example.app\"]}"}]}}`))
+				return
+			}
 			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"hi"}]}}`))
 		default:
 			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"nope"}}`))
@@ -144,6 +153,9 @@ func TestRunAgainstFakeRuntime(t *testing.T) {
 	}
 	if code, out, _ := do("call", "system_info", `{"a":1}`); code != 0 || !strings.Contains(out, `"hi"`) {
 		t.Errorf("call: %d %q", code, out)
+	}
+	if code, out, _ := do("accessibility", "status"); code != 0 || !strings.Contains(out, "Available: true") || !strings.Contains(out, "API 34") || !strings.Contains(out, "Policy:    allowed") || !strings.Contains(out, "Allowlist: com.example.app") {
+		t.Errorf("accessibility status: %d %q", code, out)
 	}
 	if code, _, errOut := do("call", "x", "{bad"); code != 1 || !strings.Contains(errOut, "valid JSON") {
 		t.Errorf("bad json: %d %q", code, errOut)

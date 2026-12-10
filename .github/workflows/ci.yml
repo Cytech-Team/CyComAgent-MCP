@@ -62,6 +62,9 @@ jobs:
       - name: Build CyCom Accessibility companion APK
         working-directory: android-accessibility
         run: gradle --no-daemon :app:assembleDebug
+      - name: Build release APK (signing is optional outside releases)
+        working-directory: android-accessibility
+        run: gradle --no-daemon :app:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: cycom-accessibility-debug-apk

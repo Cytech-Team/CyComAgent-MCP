@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Cytech-Team/CyComAgent-MCP/internal/policy"
 )
 
 const (
 	androidAccessibilityBridgeURL = "http://127.0.0.1:17331"
-	androidAccessibilitySetupHint = "Install the CyCom Accessibility Bridge companion APK, open it, and enable CyCom Accessibility in Android Settings > Accessibility. This uses Android AccessibilityService and does not require Shizuku, ADB, USB debugging, or root."
+	androidAccessibilitySetupHint = "Run `cycom accessibility setup`, install the companion with `cycom accessibility install`, enable CyCom Accessibility in Android Settings > Accessibility, and set allow_android_accessibility=true in policy.json. This uses Android AccessibilityService and does not require Shizuku, ADB, USB debugging, or root."
 )
 
 type androidAccessibilityBridge struct {
@@ -110,6 +112,27 @@ func (b *androidAccessibilityBridge) status(ctx context.Context) (map[string]any
 	return status, nil
 }
 
+// foreground returns the package that currently owns the active window. It is
+// used to enforce the configured package allowlist before capture, UI-tree or
+// input operations.
+func (b *androidAccessibilityBridge) foreground(ctx context.Context) (string, error) {
+	data, _, err := b.request(ctx, http.MethodGet, "/foreground", nil)
+	if err != nil {
+		return "", err
+	}
+	var status struct {
+		OK      bool   `json:"ok"`
+		Package string `json:"package"`
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		return "", fmt.Errorf("decode Android Accessibility Bridge foreground package: %w", err)
+	}
+	if !status.OK || strings.TrimSpace(status.Package) == "" {
+		return "", fmt.Errorf("Android Accessibility Bridge did not report a foreground package")
+	}
+	return strings.TrimSpace(status.Package), nil
+}
+
 func (b *androidAccessibilityBridge) capture(ctx context.Context, path string) (string, []string, error) {
 	data, contentType, err := b.request(ctx, http.MethodGet, "/screenshot", nil)
 	if err != nil {
@@ -188,6 +211,43 @@ func androidAccessibilityInput(ctx context.Context, in desktopInputRequest) (any
 	return defaultAndroidAccessibilityBridge().input(ctx, in)
 }
 
+// checkAndroidAccessibilityPolicy enforces the explicit policy opt-in. A nil
+// engine means the caller did not supply policy (tests and internal callers);
+// production always supplies one through tools.Register.
+func checkAndroidAccessibilityPolicy(pe *policy.Engine) (policy.Config, error) {
+	if pe == nil {
+		cfg := policy.Default()
+		cfg.AllowAndroidAccessibility = true
+		return cfg, nil
+	}
+	cfg := pe.Snapshot()
+	if !cfg.AllowAndroidAccessibility {
+		return cfg, fmt.Errorf("policy denied Android accessibility bridge; set allow_android_accessibility=true in policy.json to opt in")
+	}
+	return cfg, nil
+}
+
+// authorizeAndroidAccessibility checks the policy opt-in and, when a package
+// allowlist is configured, verifies the active window belongs to an allowed
+// package. A bridge that cannot report its foreground package fails closed.
+func authorizeAndroidAccessibility(ctx context.Context, pe *policy.Engine) error {
+	cfg, err := checkAndroidAccessibilityPolicy(pe)
+	if err != nil {
+		return err
+	}
+	if len(cfg.AndroidAccessibilityPackages) == 0 {
+		return nil
+	}
+	pkg, err := defaultAndroidAccessibilityBridge().foreground(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot verify Android accessibility package allowlist: %w", err)
+	}
+	if !cfg.AndroidAccessibilityPackageAllowed(pkg) {
+		return fmt.Errorf("policy denied Android accessibility for package %q; add it to android_accessibility_packages in policy.json", pkg)
+	}
+	return nil
+}
+
 func androidAccessibilityStatus() (bool, map[string]any) {
 	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
 	defer cancel()
@@ -209,7 +269,10 @@ func androidAccessibilityStatus() (bool, map[string]any) {
 	return status["available"] == true, status
 }
 
-func androidAccessibilityTree(ctx context.Context) (any, error) {
+func androidAccessibilityTree(ctx context.Context, pe *policy.Engine) (any, error) {
+	if err := authorizeAndroidAccessibility(ctx, pe); err != nil {
+		return nil, err
+	}
 	data, _, err := defaultAndroidAccessibilityBridge().request(ctx, http.MethodGet, "/ui", nil)
 	if err != nil {
 		return nil, err
