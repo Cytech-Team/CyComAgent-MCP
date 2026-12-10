@@ -308,14 +308,15 @@ func TestRenderStatusAndUpdatePlan(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, b.String())
 		}
 	}
-	c, err := planUpdate(Env{Profile: ProfileLinux, GOARCH: "amd64", User: "nam"}, true)
-	if err != nil || c.String() != "sudo /usr/local/lib/cycomagent/update-on-start.sh linux-amd64 /usr/local/bin nam" {
+	c, err := planUpdate(Env{Profile: ProfileLinux, GOARCH: "amd64", User: "nam"}, true, "/usr/local/bin/cycom")
+	want := "sudo env CYCOM_UPDATE_CLI=1 CYCOM_CLI_PATH=/usr/local/bin/cycom /usr/local/lib/cycomagent/update-on-start.sh linux-amd64 /usr/local/bin nam"
+	if err != nil || c.String() != want {
 		t.Errorf("linux update: %v %v", c, err)
 	}
-	if _, err := planUpdate(Env{Profile: ProfileMacOS}, false); err == nil {
+	if _, err := planUpdate(Env{Profile: ProfileMacOS}, false, ""); err == nil {
 		t.Error("macOS update should explain it is unsupported")
 	}
-	if _, err := planUpdate(Env{Profile: ProfileLinux, GOARCH: "arm64"}, false); err == nil {
+	if _, err := planUpdate(Env{Profile: ProfileLinux, GOARCH: "arm64"}, false, ""); err == nil {
 		t.Error("linux/arm64 has no release")
 	}
 }

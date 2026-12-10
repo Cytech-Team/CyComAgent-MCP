@@ -7,7 +7,7 @@ TERMUX_STAGE := .release-termux/CyComAgent-MCP
 MACOS_STAGE := .release-macos/CyComAgent-MCP
 RELEASE_NOTES := RELEASE_NOTES_v$(VERSION).md
 
-.PHONY: all test vet build build-cli build-cli-all build-termux build-termux-tunnel build-macos clean release release-termux release-windows release-macos sync-assets release-all
+.PHONY: all test vet build build-cli build-cli-all sync-cli-assets build-termux build-termux-tunnel build-macos clean release release-termux release-windows release-macos sync-assets release-all
 all: test build
 
 test:
@@ -91,11 +91,17 @@ release-macos: test vet build-macos
 	sha256sum dist/CyComAgent-MCP-v$(VERSION)-macos-arm64.tar.gz dist/CyComAgent-MCP-v$(VERSION)-macos-amd64.tar.gz | sed 's#  dist/#  #' > dist/SHA256SUMS-macos
 	rm -rf .release-macos
 
-sync-assets:
+# cycom CLI assets consumed by scripts/update-on-start.sh (`cycom update`).
+sync-cli-assets:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-linux-amd64 ./cmd/cycom
+	CGO_ENABLED=0 GOOS=android GOARCH=arm64 GOTOOLCHAIN=local $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o dist/cycom-android-arm64 ./cmd/cycom
+
+sync-assets: sync-cli-assets
 	cp dist/cycomagent dist/cycomagent-linux-amd64
 	cp dist/cycomagent-root dist/cycomagent-root-linux-amd64
 	cp dist/cycomagent-termux-arm64 dist/cycomagent-android-arm64
-	sha256sum dist/cycomagent-linux-amd64 dist/cycomagent-root-linux-amd64 dist/cycomagent-android-arm64 | sed 's#  dist/#  #' > dist/SHA256SUMS-sync
+	sha256sum dist/cycomagent-linux-amd64 dist/cycomagent-root-linux-amd64 dist/cycomagent-android-arm64 dist/cycom-linux-amd64 dist/cycom-android-arm64 | sed 's#  dist/#  #' > dist/SHA256SUMS-sync
 
 release-all: release release-termux release-windows release-macos sync-assets
 

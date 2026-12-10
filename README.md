@@ -323,7 +323,7 @@ cycom doctor              # PASS/WARN/FAIL checks; exit 1 on failure
 cycom start|stop|restart
 cycom boot enable|disable  # autostart on boot/login (same as enable/disable)
 cycom health              # raw /health JSON
-cycom update              # run the installer's SHA-256-verified updater, then restart (Termux, Linux)
+cycom update              # update cycomagent AND cycom itself (SHA-256 verified), then restart (Termux, Linux)
 cycom repair              # restart, wait for health, run doctor
 cycom logs -n 200 -f
 cycom tools [filter]      # list MCP tools
@@ -346,7 +346,7 @@ cycom completion bash     # also zsh, fish, powershell
 
 `cycom help` lists every command; `--json` gives machine-readable output.
 
-Endpoint and token resolve from `--url/--token`, then `CYCOM_BASE_URL`/`CYCOM_ADDR`/`CYCOM_TOKEN`, then installer files (`~/.config/cycomagent/token`, `/etc/cycomagent/USER.env`, Windows `bridge.token`). The Windows bridge defaults to `http://127.0.0.1:7332`; everything else to `http://127.0.0.1:7331`. Linux system-unit actions use `sudo` automatically when not root. This is separate from the `./cycom` source-checkout build script.
+Endpoint and token resolve from `--url/--token`, then `CYCOM_BASE_URL`/`CYCOM_ADDR`/`CYCOM_TOKEN`, then installer files (`~/.config/cycomagent/token`, `/etc/cycomagent/USER.env`, Windows `bridge.token`). The Windows bridge defaults to `http://127.0.0.1:7332`; everything else to `http://127.0.0.1:7331`. Linux system-unit actions use `sudo` automatically when not root. `cycom update` runs the installer's `update-on-start.sh` with `CYCOM_UPDATE_CLI=1`, so the `cycom-linux-amd64` / `cycom-android-arm64` release assets are verified against `SHA256SUMS-sync` and swapped in atomically over the running binary. Releases published before this feature have no `cycom` asset; the runtime still updates and `cycom` is left alone. The service start-up updater also refreshes an already-installed `cycom`. `scripts/test-update-cli.sh` tests this offline. This is separate from the `./cycom` source-checkout build script.
 
 ## Run on Termux (Android arm64)
 

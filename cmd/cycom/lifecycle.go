@@ -128,17 +128,23 @@ func archSlug(e Env) string {
 
 // planUpdate returns the updater invocation. The installers ship
 // update-on-start.sh, which verifies SHA-256 sums before swapping binaries.
-func planUpdate(e Env, sudo bool) (Cmd, error) {
+func planUpdate(e Env, sudo bool, cliPath string) (Cmd, error) {
 	slug := archSlug(e)
+	// `env` carries the flags through sudo; the script installs/refreshes this
+	// very cycom binary after verifying its SHA-256.
+	envArgs := []string{"env", "CYCOM_UPDATE_CLI=1"}
+	if cliPath != "" {
+		envArgs = append(envArgs, "CYCOM_CLI_PATH="+cliPath)
+	}
 	switch e.Profile {
 	case ProfileTermux:
 		prefix := os.Getenv("PREFIX")
-		return Cmd{[]string{filepath.Join(prefix, "lib", "cycomagent", "update-on-start.sh"), slug, filepath.Join(prefix, "bin")}}, nil
+		return Cmd{append(envArgs, filepath.Join(prefix, "lib", "cycomagent", "update-on-start.sh"), slug, filepath.Join(prefix, "bin"))}, nil
 	case ProfileLinux:
 		if slug == "" {
 			return Cmd{}, fmt.Errorf("no release build for linux/%s", e.GOARCH)
 		}
-		argv := []string{"/usr/local/lib/cycomagent/update-on-start.sh", slug, "/usr/local/bin", e.User}
+		argv := append(envArgs, "/usr/local/lib/cycomagent/update-on-start.sh", slug, "/usr/local/bin", e.User)
 		if sudo {
 			argv = append([]string{"sudo"}, argv...)
 		}
@@ -152,16 +158,22 @@ func planUpdate(e Env, sudo bool) (Cmd, error) {
 }
 
 func cmdUpdate(e Env) error {
-	c, err := planUpdate(e, needsSudo(e, "update"))
+	self, _ := os.Executable()
+	if r, err := filepath.EvalSymlinks(self); err == nil {
+		self = r
+	}
+	c, err := planUpdate(e, needsSudo(e, "update"), self)
 	if err != nil {
 		return err
 	}
-	if len(c.Argv) > 0 && !strings.Contains(c.Argv[0], "sudo") {
-		if _, serr := os.Stat(c.Argv[0]); serr != nil {
-			return fmt.Errorf("updater not found at %s (installed by the CyComAgent installer; run `cycom repair` or reinstall)", c.Argv[0])
+	for _, a := range c.Argv {
+		if strings.HasSuffix(a, "update-on-start.sh") {
+			if _, serr := os.Stat(a); serr != nil {
+				return fmt.Errorf("updater not found at %s (installed by the CyComAgent installer; run `cycom repair` or reinstall)", a)
+			}
 		}
 	}
-	fmt.Println("checking for updates:", c)
+	fmt.Println("checking for updates (cycomagent + cycom)...")
 	if err := runCmd(c); err != nil {
 		return err
 	}

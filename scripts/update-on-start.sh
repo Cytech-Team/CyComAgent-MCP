@@ -6,6 +6,8 @@ set -u
 REPO="${CYCOM_UPSTREAM_REPO:-Cytech-Team/CyComAgent-MCP}"
 CHANNEL="${CYCOM_AUTO_UPDATE_CHANNEL:-prerelease}"
 PLATFORM="${1:-}"
+CLI_ASSET=""
+
 BIN_DIR="${2:-}"
 USER_NAME="${3:-}"
 LOG_TAG="cycomagent-updater"
@@ -58,9 +60,11 @@ esac
 case "$PLATFORM" in
   linux-amd64)
     ASSETS="cycomagent-linux-amd64 cycomagent-root-linux-amd64"
+    CLI_ASSET="cycom-linux-amd64"
     ;;
   termux-arm64)
     ASSETS="cycomagent-android-arm64"
+    CLI_ASSET="cycom-android-arm64"
     ;;
   *)
     say "platform '$PLATFORM' is not supported by this updater yet"
@@ -111,6 +115,42 @@ for tag in $TAGS; do
     CHANGED=1
     [ "$asset" != "cycomagent-root-linux-amd64" ] || ROOT_CHANGED=1
   done
+
+  # Optional `cycom` CLI. Older releases do not ship it, so a missing or
+  # unverifiable cycom asset never invalidates the release. It is refreshed
+  # when already installed, or installed when CYCOM_UPDATE_CLI=1 (set by
+  # `cycom update`). CYCOM_CLI_PATH overrides the install location.
+  CLI_TARGET="${CYCOM_CLI_PATH:-$BIN_DIR/cycom}"
+  if [ -n "$CLI_ASSET" ] && { [ -f "$CLI_TARGET" ] || [ "${CYCOM_UPDATE_CLI:-0}" = "1" ]; }; then
+    cli_expected=$(awk -v name="$CLI_ASSET" '$2 == name || $2 == "*" name {print $1; exit}' "$WORK/SHA256SUMS")
+    case "$cli_expected" in
+      ''|*[!0-9a-fA-F]*) cli_expected="" ;;
+    esac
+    if [ "${#cli_expected}" -eq 64 ] && curl -fsSL --connect-timeout 8 --max-time 60 --retry 1 "$BASE/$CLI_ASSET" -o "$WORK/$CLI_ASSET"; then
+      cli_actual=$(sha256sum "$WORK/$CLI_ASSET" | awk '{print $1}')
+      cli_current=""
+      [ -f "$CLI_TARGET" ] && cli_current=$(sha256sum "$CLI_TARGET" 2>/dev/null | awk '{print $1}')
+      if [ "$cli_actual" != "$cli_expected" ]; then
+        say "cycom checksum mismatch for $tag; keeping installed cycom"
+      elif [ "$cli_current" = "$cli_actual" ]; then
+        say "cycom already matches $tag"
+      else
+        cli_staged="$CLI_TARGET.cycom-new.$$"
+        if install -m 0755 "$WORK/$CLI_ASSET" "$cli_staged"; then
+          [ -f "$CLI_TARGET" ] && chown --reference="$CLI_TARGET" "$cli_staged" 2>/dev/null
+          if mv -f "$cli_staged" "$CLI_TARGET"; then
+            say "updated cycom to $tag ($CLI_TARGET)"
+          else
+            rm -f "$cli_staged"; say "could not replace $CLI_TARGET; keeping installed cycom"
+          fi
+        else
+          rm -f "$cli_staged"; say "could not stage cycom; keeping installed cycom"
+        fi
+      fi
+    else
+      say "$tag has no verifiable $CLI_ASSET; skipping cycom"
+    fi
+  fi
   if [ "$ROOT_CHANGED" -eq 1 ] && [ -n "$USER_NAME" ] && have systemctl; then
     systemctl restart "cycomagent-root@$USER_NAME.service" >/dev/null 2>&1 || say "root broker restart failed; restart it manually"
   fi
