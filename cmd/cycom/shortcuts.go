@@ -588,7 +588,7 @@ func cmdState(s *sctx, a []string) error {
 // ---------- completion ----------
 
 func commandNames() []string {
-	names := []string{"detect", "status", "doctor", "start", "stop", "restart", "enable", "disable", "logs", "tools", "call", "config", "version", "help"}
+	names := []string{"detect", "status", "doctor", "start", "stop", "restart", "enable", "disable", "logs", "tools", "call", "config", "version", "help", "health", "update", "repair", "boot"}
 	for _, sc := range shortcuts() {
 		names = append(names, sc.name)
 	}

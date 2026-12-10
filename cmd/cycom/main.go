@@ -31,6 +31,10 @@ Commands:
   doctor                      Run diagnostics (exit 1 if a check fails)
   start|stop|restart          Control the background service
   enable|disable              Enable/disable start at boot/login
+  boot enable|disable         Same as enable/disable
+  health                      Raw /health JSON (exit 1 if down)
+  update                      Run the installer's verified updater, then restart
+  repair                      Restart, wait for health, run doctor
   logs [-n N] [-f]            Show service logs
   tools [filter]              List MCP tools exposed by the runtime
   call <tool> [json|-]        Call a tool; JSON args inline, or '-' for stdin
@@ -90,6 +94,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdConfig(stdout, env, *asJSON)
 	case "status":
 		err = cmdStatus(ctx, stdout, env, *asJSON, *timeout)
+	case "health":
+		err = cmdHealth(ctx, stdout, env, *timeout)
+	case "update":
+		err = cmdUpdate(env)
+	case "repair":
+		err = cmdRepair(ctx, stdout, env, *timeout)
+	case "boot":
+		if len(cargs) != 1 || (cargs[0] != "enable" && cargs[0] != "disable") {
+			err = errors.New("usage: cycom boot enable|disable")
+		} else {
+			err = cmdService(env, cargs[0])
+		}
 	case "doctor":
 		var failed bool
 		failed, err = cmdDoctor(ctx, stdout, env, *timeout)
@@ -189,12 +205,15 @@ func cmdStatus(ctx context.Context, w io.Writer, e Env, asJSON bool, timeout tim
 		}
 		return nil
 	}
+	svc, boot := serviceState(e), bootState(e)
 	if herr != nil {
-		fmt.Fprintf(w, "Runtime:  DOWN (%s)\n  %v\n  try: cycom start   |   cycom doctor\n", e.BaseURL, herr)
+		renderStatus(w, e, svc, boot, "UNREACHABLE")
+		fmt.Fprintf(w, "\n%v\ntry: cycom start | cycom repair | cycom doctor\n", herr)
 		return errors.New("runtime not reachable")
 	}
-	fmt.Fprintf(w, "Runtime:  UP (%s)\n", e.BaseURL)
-	keys := []string{"status", "version", "hostname", "goos", "goarch", "runtime_profile", "policy_mode", "tools", "targets", "jobs_running", "uptime_seconds"}
+	renderStatus(w, e, svc, boot, "HEALTHY")
+	keys := []string{"version", "hostname", "runtime_profile", "policy_mode", "tools", "targets", "jobs_running", "uptime_seconds"}
+	fmt.Fprintln(w)
 	for _, k := range keys {
 		if v, ok := health[k]; ok {
 			fmt.Fprintf(w, "  %-16s %v\n", k, v)

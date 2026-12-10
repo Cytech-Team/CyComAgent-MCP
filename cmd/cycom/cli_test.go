@@ -136,7 +136,7 @@ func TestRunAgainstFakeRuntime(t *testing.T) {
 		return code, o.String(), e.String()
 	}
 
-	if code, out, _ := do("status"); code != 0 || !strings.Contains(out, "UP") || !strings.Contains(out, "9.9") {
+	if code, out, _ := do("status"); code != 0 || !strings.Contains(out, "HEALTHY") || !strings.Contains(out, "9.9") {
 		t.Errorf("status: %d %q", code, out)
 	}
 	if code, out, _ := do("tools", "fs"); code != 0 || !strings.Contains(out, "fs_read") || strings.Contains(out, "system_info") {
@@ -169,7 +169,7 @@ func TestRunMisc(t *testing.T) {
 	if code := run([]string{"bogus"}, &o, &e); code != 2 {
 		t.Errorf("unknown cmd code %d", code)
 	}
-	if code := run([]string{"--url", "http://127.0.0.1:1", "status"}, &o, &e); code != 1 || !strings.Contains(o.String(), "DOWN") {
+	if code := run([]string{"--url", "http://127.0.0.1:1", "status"}, &o, &e); code != 1 || !strings.Contains(o.String(), "UNREACHABLE") {
 		t.Errorf("down status: %d", code)
 	}
 	o.Reset()
@@ -273,5 +273,64 @@ func TestShortcutsAgainstFake(t *testing.T) {
 	last = got[len(got)-1]["args"].(map[string]any)
 	if last["host"] != "host" || last["user"] != "nam" || last["port"] != float64(2200) || last["identity_file"] != "k" {
 		t.Errorf("target add args: %v", last)
+	}
+}
+
+func TestParseServiceState(t *testing.T) {
+	cases := []struct {
+		p    Profile
+		out  string
+		ok   bool
+		want string
+	}{
+		{ProfileLinux, "active", true, "RUNNING"},
+		{ProfileLinux, "inactive", false, "STOPPED"},
+		{ProfileTermux, "run: cycomagent: (pid 12) 30s; run: log: (pid 11) 30s", true, "RUNNING"},
+		{ProfileTermux, "down: cycomagent: 5s; normally up", true, "STOPPED"},
+		{ProfileMacOS, "state = running", true, "RUNNING"},
+		{ProfileMacOS, "Could not find service", false, "STOPPED"},
+		{ProfileWindows, "Running", true, "RUNNING"},
+		{ProfileWindows, "Ready", true, "STOPPED"},
+		{ProfileLinux, "", false, "UNKNOWN"},
+	}
+	for _, c := range cases {
+		if got := parseServiceState(c.p, c.out, c.ok); got != c.want {
+			t.Errorf("%s %q: got %s want %s", c.p, c.out, got, c.want)
+		}
+	}
+}
+
+func TestRenderStatusAndUpdatePlan(t *testing.T) {
+	var b bytes.Buffer
+	renderStatus(&b, Env{Profile: ProfileTermux, GOARCH: "arm64", BaseURL: "http://127.0.0.1:7331"}, "RUNNING", "ENABLED", "HEALTHY")
+	for _, want := range []string{"├── Service:    RUNNING", "Termux (Android arm64)", "127.0.0.1:7331", "└── Boot:       ENABLED"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in\n%s", want, b.String())
+		}
+	}
+	c, err := planUpdate(Env{Profile: ProfileLinux, GOARCH: "amd64", User: "nam"}, true)
+	if err != nil || c.String() != "sudo /usr/local/lib/cycomagent/update-on-start.sh linux-amd64 /usr/local/bin nam" {
+		t.Errorf("linux update: %v %v", c, err)
+	}
+	if _, err := planUpdate(Env{Profile: ProfileMacOS}, false); err == nil {
+		t.Error("macOS update should explain it is unsupported")
+	}
+	if _, err := planUpdate(Env{Profile: ProfileLinux, GOARCH: "arm64"}, false); err == nil {
+		t.Error("linux/arm64 has no release")
+	}
+}
+
+func TestHealthAndBoot(t *testing.T) {
+	srv := fakeRuntime(t)
+	defer srv.Close()
+	var o, e bytes.Buffer
+	if code := run([]string{"--url", srv.URL, "health"}, &o, &e); code != 0 || !strings.Contains(o.String(), `"healthy"`) {
+		t.Errorf("health: %d %q", code, o.String())
+	}
+	if code := run([]string{"--url", "http://127.0.0.1:1", "health"}, &o, &e); code != 1 {
+		t.Errorf("health down: %d", code)
+	}
+	if code := run([]string{"boot", "sideways"}, &o, &e); code != 1 {
+		t.Errorf("boot usage: %d", code)
 	}
 }

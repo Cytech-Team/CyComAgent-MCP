@@ -320,7 +320,11 @@ make build-cli-all        # Linux amd64, Termux arm64, macOS arm64/amd64, Window
 cycom detect              # platform, service manager, endpoint
 cycom status              # runtime health + key stats
 cycom doctor              # PASS/WARN/FAIL checks; exit 1 on failure
-cycom start|stop|restart|enable|disable
+cycom start|stop|restart
+cycom boot enable|disable  # autostart on boot/login (same as enable/disable)
+cycom health              # raw /health JSON
+cycom update              # run the installer's SHA-256-verified updater, then restart (Termux, Linux)
+cycom repair              # restart, wait for health, run doctor
 cycom logs -n 200 -f
 cycom tools [filter]      # list MCP tools
 cycom call system_info '{}'
