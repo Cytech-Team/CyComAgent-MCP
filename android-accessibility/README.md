@@ -40,6 +40,12 @@ workflow falls back to a debug-signed APK when the repository signing secrets
 are not configured. The unified release publishes the companion as
 `cycom-accessibility.apk` alongside the platform binaries.
 
+The release workflow reads the same values from repository secrets:
+`CYCOM_ANDROID_KEYSTORE_BASE64` (base64-encoded PKCS#12),
+`CYCOM_ANDROID_KEYSTORE_PASSWORD`, `CYCOM_ANDROID_KEY_ALIAS`, and
+`CYCOM_ANDROID_KEY_PASSWORD`. Keep an offline backup of the keystore: Android
+only accepts updates signed with the same key.
+
 ## Install and enable
 
 The simplest path on Termux is:
