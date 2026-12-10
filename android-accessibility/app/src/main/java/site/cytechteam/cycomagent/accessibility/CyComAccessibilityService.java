@@ -322,65 +322,61 @@ public final class CyComAccessibilityService extends AccessibilityService {
 
         int holdDuration = Math.max(400, Math.min(input.optInt("hold_ms", 650), 1600));
         int dragDuration = Math.max(100, Math.min(input.optInt("duration_ms", 450), 4000));
-        float anchorX = startX + 0.01f;
-        float anchorY = startY + 0.01f;
+        double dx = endX - startX;
+        double dy = endY - startY;
+        double distance = Math.hypot(dx, dy);
+        if (distance < 1) {
+            return error("drag requires different start and end coordinates");
+        }
 
-        Path holdPath = new Path();
-        holdPath.moveTo(startX, startY);
-        holdPath.lineTo(anchorX, anchorY);
-        GestureDescription.StrokeDescription holdStroke =
-            new GestureDescription.StrokeDescription(holdPath, 0, holdDuration, true);
-        GestureDescription holdGesture = new GestureDescription.Builder()
-            .addStroke(holdStroke)
+        // Use one continuous stroke instead of a willContinue/continueStroke pair.
+        // Launcher3 (especially in Android 16 desktop mode) can treat the split
+        // strokes as a completed long-press and ignore the continuation. Keep the
+        // pointer inside the touch slop with a tiny square jitter for the hold
+        // window, then move to the drop target. Gesture time is proportional to
+        // path length, so the jitter loops consume the hold duration.
+        float radius = 3.0f;
+        double loopLength = 4 * radius;
+        double jitterLength = distance * holdDuration / (double) dragDuration;
+        int loops = (int) Math.round(jitterLength / loopLength);
+        loops = Math.max(1, Math.min(loops, 400));
+
+        Path dragPath = new Path();
+        dragPath.moveTo(startX, startY);
+        for (int i = 0; i < loops; i++) {
+            dragPath.lineTo(startX + radius, startY);
+            dragPath.lineTo(startX + radius, startY + radius);
+            dragPath.lineTo(startX, startY + radius);
+            dragPath.lineTo(startX, startY);
+        }
+        dragPath.lineTo(endX, endY);
+
+        int totalDuration = holdDuration + dragDuration;
+        GestureDescription.StrokeDescription stroke =
+            new GestureDescription.StrokeDescription(dragPath, 0, totalDuration, false);
+        GestureDescription gesture = new GestureDescription.Builder()
+            .addStroke(stroke)
             .build();
 
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Boolean> completed = new AtomicReference<>(false);
         AtomicReference<String> failure = new AtomicReference<>();
         mainHandler.post(() -> {
-            boolean dispatched = dispatchGesture(holdGesture, new GestureResultCallback() {
+            boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
                 @Override
                 public void onCompleted(GestureDescription description) {
-                    try {
-                        Path dragPath = new Path();
-                        dragPath.moveTo(anchorX, anchorY);
-                        dragPath.lineTo(endX, endY);
-                        GestureDescription.StrokeDescription continuation =
-                            holdStroke.continueStroke(dragPath, 0, dragDuration, false);
-                        GestureDescription dragGesture = new GestureDescription.Builder()
-                            .addStroke(continuation)
-                            .build();
-                        boolean dragDispatched = dispatchGesture(dragGesture, new GestureResultCallback() {
-                            @Override
-                            public void onCompleted(GestureDescription description) {
-                                completed.set(true);
-                                done.countDown();
-                            }
-
-                            @Override
-                            public void onCancelled(GestureDescription description) {
-                                failure.set("Android cancelled the drag movement");
-                                done.countDown();
-                            }
-                        }, mainHandler);
-                        if (!dragDispatched) {
-                            failure.set("Android rejected the drag movement");
-                            done.countDown();
-                        }
-                    } catch (Exception e) {
-                        failure.set(e.toString());
-                        done.countDown();
-                    }
+                    completed.set(true);
+                    done.countDown();
                 }
 
                 @Override
                 public void onCancelled(GestureDescription description) {
-                    failure.set("Android cancelled the long-press phase of the drag");
+                    failure.set("Android cancelled the drag gesture");
                     done.countDown();
                 }
             }, mainHandler);
             if (!dispatched) {
-                failure.set("Android rejected the long-press phase of the drag");
+                failure.set("Android rejected the drag gesture");
                 done.countDown();
             }
         });

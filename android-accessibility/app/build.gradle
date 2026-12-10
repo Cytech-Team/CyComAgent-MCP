@@ -12,8 +12,8 @@ def hasReleaseSigning = releaseStore != null && !releaseStore.trim().isEmpty() &
         releaseStorePassword != null && !releaseStorePassword.isEmpty() &&
         releaseKeyAlias != null && !releaseKeyAlias.isEmpty() &&
         releaseKeyPassword != null && !releaseKeyPassword.isEmpty()
-def appVersionName = System.getenv("CYCOM_ANDROID_VERSION_NAME") ?: "0.1.0"
-def appVersionCode = (System.getenv("CYCOM_ANDROID_VERSION_CODE") ?: "1").toInteger()
+def appVersionName = System.getenv("CYCOM_ANDROID_VERSION_NAME") ?: "0.4.9-dragfix"
+def appVersionCode = (System.getenv("CYCOM_ANDROID_VERSION_CODE") ?: "410").toInteger()
 
 android {
     namespace "site.cytechteam.cycomagent.accessibility"
