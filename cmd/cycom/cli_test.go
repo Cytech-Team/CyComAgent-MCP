@@ -177,3 +177,101 @@ func TestRunMisc(t *testing.T) {
 		t.Errorf("detect json: %q", o.String())
 	}
 }
+
+func TestParseSSHSpec(t *testing.T) {
+	cases := []struct {
+		in, user, host string
+		port           int
+	}{
+		{"nam@home", "nam", "home", 0},
+		{"nam@10.0.0.5:2222", "nam", "10.0.0.5", 2222},
+		{"example.com", "", "example.com", 0},
+	}
+	for _, c := range cases {
+		u, h, p := parseSSHSpec(c.in)
+		if u != c.user || h != c.host || p != c.port {
+			t.Errorf("%s: got %q %q %d", c.in, u, h, p)
+		}
+	}
+}
+
+func TestCompletionAndHelp(t *testing.T) {
+	for _, sh := range []string{"bash", "zsh", "fish", "powershell"} {
+		out, err := completionScript(sh)
+		if err != nil || !strings.Contains(out, "exec") || !strings.Contains(out, "doctor") {
+			t.Errorf("%s: %v %q", sh, err, out)
+		}
+	}
+	if _, err := completionScript("tcsh"); err == nil {
+		t.Error("unknown shell should fail")
+	}
+	var o, e bytes.Buffer
+	run([]string{"help"}, &o, &e)
+	for _, want := range []string{"exec", "ls", "target", "state", "completion"} {
+		if !strings.Contains(o.String(), want) {
+			t.Errorf("help missing %s", want)
+		}
+	}
+}
+
+func TestOpenCommand(t *testing.T) {
+	if c := openCommand(ProfileTermux, "u"); c.Argv[0] != "termux-open-url" {
+		t.Error(c)
+	}
+	if c := openCommand(ProfileLinux, "u"); c.Argv[0] != "xdg-open" {
+		t.Error(c)
+	}
+}
+
+func TestShortcutsAgainstFake(t *testing.T) {
+	var got []map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params struct {
+				Name string         `json:"name"`
+				Args map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		got = append(got, map[string]any{"tool": req.Params.Name, "args": req.Params.Args})
+		switch req.Params.Name {
+		case "process_exec":
+			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"stdout":"hello\n","stderr":"","exit_code":3},"content":[{"type":"text","text":"{}"}]}}`))
+		case "fs_list":
+			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"entries":[{"name":"a","type":"directory","mode":"drwx","size":1},{"name":"b","type":"file","mode":"-rw-","size":2}]},"content":[{"type":"text","text":"{}"}]}}`))
+		default:
+			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"boom"}]}}`))
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	do := func(args ...string) (int, string, string) {
+		var o, e bytes.Buffer
+		code := run(append([]string{"--url", srv.URL}, args...), &o, &e)
+		return code, o.String(), e.String()
+	}
+	if code, out, _ := do("exec", "-C", "/tmp", "echo", "hi"); code != 3 || out != "hello\n" {
+		t.Errorf("exec: %d %q", code, out)
+	}
+	last := got[len(got)-1]["args"].(map[string]any)
+	if last["command"] != "echo hi" || last["cwd"] != "/tmp" || last["reason"] != cliReason {
+		t.Errorf("exec args: %v", last)
+	}
+	if code, out, _ := do("ls", "/x"); code != 0 || !strings.Contains(out, "a/") || !strings.Contains(out, "b") {
+		t.Errorf("ls: %d %q", code, out)
+	}
+	if code, _, errOut := do("stat", "/x"); code != 1 || !strings.Contains(errOut, "boom") {
+		t.Errorf("tool error: %d %q", code, errOut)
+	}
+	if code, _, errOut := do("state", "put"); code != 1 || !strings.Contains(errOut, "usage") {
+		t.Errorf("state usage: %d %q", code, errOut)
+	}
+	if code, _, _ := do("target", "add", "h", "nam@host:2200", "-i", "k"); code != 1 {
+		t.Errorf("target add should surface the fake tool error")
+	}
+	last = got[len(got)-1]["args"].(map[string]any)
+	if last["host"] != "host" || last["user"] != "nam" || last["port"] != float64(2200) || last["identity_file"] != "k" {
+		t.Errorf("target add args: %v", last)
+	}
+}

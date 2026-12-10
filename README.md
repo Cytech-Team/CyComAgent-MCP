@@ -327,6 +327,21 @@ cycom call system_info '{}'
 echo '{"path":"/tmp"}' | cycom call fs_list -
 ```
 
+Shortcuts over the runtime's MCP tools (every call is audit-logged as `cycom cli`):
+
+```sh
+cycom exec -C /srv --sudo 'systemctl restart nginx'   # mirrors the remote exit code
+cycom spawn 'long-build.sh' ; cycom jobs ; cycom job tail <id> ; cycom job kill <id>
+cycom ls -a /etc ; cycom cat /etc/hostname ; echo hi | cycom write /tmp/x - ; cycom find /srv TODO '*.go'
+cycom sys ; cycom caps ; cycom policy ; cycom audit -n 50 ; cycom net get https://example.com
+cycom targets ; cycom target add home nam@100.64.0.2:22 -i ~/.ssh/id_ed25519 ; cycom target run home uptime
+cycom state put app flag true ; cycom state get app flag
+cycom open                # print/open Mission Control
+cycom completion bash     # also zsh, fish, powershell
+```
+
+`cycom help` lists every command; `--json` gives machine-readable output.
+
 Endpoint and token resolve from `--url/--token`, then `CYCOM_BASE_URL`/`CYCOM_ADDR`/`CYCOM_TOKEN`, then installer files (`~/.config/cycomagent/token`, `/etc/cycomagent/USER.env`, Windows `bridge.token`). The Windows bridge defaults to `http://127.0.0.1:7332`; everything else to `http://127.0.0.1:7331`. Linux system-unit actions use `sudo` automatically when not root. This is separate from the `./cycom` source-checkout build script.
 
 ## Run on Termux (Android arm64)

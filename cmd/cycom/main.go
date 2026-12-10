@@ -73,6 +73,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "help", "-h", "--help":
 		fmt.Fprintf(stdout, usage, buildinfo.Version())
+		fmt.Fprint(stdout, shortcutUsage())
 		return 0
 	case "version":
 		fmt.Fprintln(stdout, buildinfo.FullVersion())
@@ -104,9 +105,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "call":
 		err = cmdCall(ctx, stdout, env, cargs, *timeout)
 	default:
-		fmt.Fprintf(stderr, "unknown command %q\n\n", cmd)
-		fmt.Fprintf(stderr, usage, buildinfo.Version())
-		return 2
+		sc := &sctx{ctx: ctx, w: stdout, env: env, c: newClient(env, *timeout), json: *asJSON}
+		handled, serr := runShortcut(cmd, cargs, sc)
+		if !handled {
+			fmt.Fprintf(stderr, "unknown command %q\n\n", cmd)
+			fmt.Fprintf(stderr, usage, buildinfo.Version())
+			return 2
+		}
+		err = serr
+	}
+	var ee exitError
+	if errors.As(err, &ee) {
+		return ee.code
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "cycom:", err)
@@ -332,6 +342,13 @@ func cmdCall(ctx context.Context, w io.Writer, e Env, args []string, timeout tim
 			return errors.New("arguments are not valid JSON")
 		}
 		raw = json.RawMessage(src)
+		var m map[string]any
+		if json.Unmarshal(raw, &m) == nil {
+			if _, ok := m["reason"]; !ok {
+				m["reason"] = cliReason
+				raw, _ = json.Marshal(m)
+			}
+		}
 	}
 	res, err := newClient(e, timeout).CallTool(ctx, args[0], raw)
 	if err != nil {
