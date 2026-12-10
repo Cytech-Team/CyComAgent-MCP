@@ -45,7 +45,7 @@ func Register(r *registry.Registry, deps Dependencies) {
 	registerSessionControl(r, deps.Broker)
 	registerTermuxAPI(r, deps.Policy)
 	registerTermuxAssistant(r)
-	registerDesktop(r, deps.StateDir)
+	registerDesktop(r, deps.StateDir, deps.Policy)
 	registerDesktopContext(r, deps.Session)
 	registerDesktopCompatibility(r)
 	registerNativeDesktopCompatibility(r, deps.Session)

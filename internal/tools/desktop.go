@@ -18,17 +18,20 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Cytech-Team/CyComAgent-MCP/internal/policy"
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/registry"
 )
 
-func registerDesktop(r *registry.Registry, stateDir string) {
+func registerDesktop(r *registry.Registry, stateDir string, pe *policy.Engine) {
 	must(r.Add(registry.Tool{
 		Name: "desktop_capture", Description: "Capture the selected target. On Android, uses the optional CyCom Accessibility companion service (no Shizuku, ADB or root); on desktop, uses the selected screenshot adapter. Returns native MCP image content and the saved local path.",
 		InputSchema: registry.ObjectSchema(map[string]any{
 			"output_path": registry.String("optional PNG output path; defaults under the runtime state directory"),
 			"target":      map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto prefers a running Agent Workspace and otherwise uses current; agent_workspace captures the isolated X11 desktop; current captures the physical desktop"},
 		}, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true},
-		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) { return desktopCapture(ctx, raw, stateDir) },
+		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			return desktopCapture(ctx, raw, stateDir, pe)
+		},
 	}))
 	must(r.Add(registry.Tool{
 		Name: "desktop_input", Description: "Send input to the selected target. Android uses the CyCom Accessibility companion for taps, text, navigation, long-press, swipe and continuous drag (no Shizuku, ADB or root). Desktop targets use native input adapters.",
@@ -49,26 +52,38 @@ func registerDesktop(r *registry.Registry, stateDir string) {
 			"duration_ms": registry.Integer("gesture duration in milliseconds (Android)"),
 			"hold_ms":     registry.Integer("hold duration before an Android drag (milliseconds)"),
 		}, []string{"action"}), Source: "core",
-		Handler: desktopInput,
+		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) { return desktopInput(ctx, raw, pe) },
 	}))
 	if runtime.GOOS == "android" {
 		must(r.Add(registry.Tool{Name: "android_accessibility_status", Description: "Check whether the no-Shizuku CyCom Accessibility companion is installed, enabled and reachable on this device.", InputSchema: registry.ObjectSchema(nil, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true}, Handler: func(context.Context, json.RawMessage) (any, error) {
 			_, status := androidAccessibilityStatus()
+			allowed := false
+			if pe != nil {
+				cfg := pe.Snapshot()
+				allowed = cfg.AllowAndroidAccessibility
+				status["packages"] = cfg.AndroidAccessibilityPackages
+			}
+			status["policy_allowed"] = allowed
 			return status, nil
 		}}))
-		must(r.Add(registry.Tool{Name: "android_accessibility_tree", Description: "Read the current Android accessibility UI tree with visible labels, view IDs, bounds and clickability. Password values are omitted by the companion service.", InputSchema: registry.ObjectSchema(nil, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true}, Handler: func(ctx context.Context, _ json.RawMessage) (any, error) {
-			return androidAccessibilityTree(ctx)
+		must(r.Add(registry.Tool{Name: "android_accessibility_tree", Description: "Read the current Android accessibility UI tree with visible labels, view IDs, bounds and clickability. Requires allow_android_accessibility=true; password values are omitted by the companion service.", InputSchema: registry.ObjectSchema(nil, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true}, Handler: func(ctx context.Context, _ json.RawMessage) (any, error) {
+			return androidAccessibilityTree(ctx, pe)
 		}}))
 	}
 }
 
-func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string) (any, error) {
+func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string, pe *policy.Engine) (any, error) {
 	var in struct {
 		OutputPath string `json:"output_path"`
 		Target     string `json:"target"`
 	}
 	if err := decode(raw, &in); err != nil {
 		return nil, err
+	}
+	if runtime.GOOS == "android" {
+		if err := authorizeAndroidAccessibility(ctx, pe); err != nil {
+			return nil, err
+		}
 	}
 	if in.Target == "" {
 		in.Target = "auto"
@@ -255,7 +270,7 @@ func captureDesktopCandidates(ctx context.Context, path string, env []string, ca
 	return "", failures, fmt.Errorf("all desktop capture adapters failed: %s", strings.Join(failures, "; "))
 }
 
-func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
+func desktopInput(ctx context.Context, raw json.RawMessage, pe *policy.Engine) (any, error) {
 	var in struct {
 		Action     string `json:"action"`
 		Target     string `json:"target"`
@@ -332,6 +347,9 @@ func desktopInput(ctx context.Context, raw json.RawMessage) (any, error) {
 	// Android input is routed through the explicitly enabled Accessibility companion.
 	// It does not depend on Shizuku, ADB, root, or the restricted platform input command.
 	if runtime.GOOS == "android" {
+		if err := authorizeAndroidAccessibility(ctx, pe); err != nil {
+			return nil, err
+		}
 		return androidAccessibilityInput(ctx, request)
 	}
 	if request.Action == "long_press" || request.Action == "swipe" || request.Action == "drag" {

@@ -2,6 +2,19 @@ plugins {
     id "com.android.application"
 }
 
+def releaseStore = System.getenv("CYCOM_ANDROID_KEYSTORE")
+def releaseStorePassword = System.getenv("CYCOM_ANDROID_KEYSTORE_PASSWORD")
+def releaseStoreType = System.getenv("CYCOM_ANDROID_KEYSTORE_TYPE") ?: "PKCS12"
+def releaseKeyAlias = System.getenv("CYCOM_ANDROID_KEY_ALIAS")
+def releaseKeyPassword = System.getenv("CYCOM_ANDROID_KEY_PASSWORD")
+def hasReleaseSigning = releaseStore != null && !releaseStore.trim().isEmpty() &&
+        new File(releaseStore).isFile() &&
+        releaseStorePassword != null && !releaseStorePassword.isEmpty() &&
+        releaseKeyAlias != null && !releaseKeyAlias.isEmpty() &&
+        releaseKeyPassword != null && !releaseKeyPassword.isEmpty()
+def appVersionName = System.getenv("CYCOM_ANDROID_VERSION_NAME") ?: "0.1.0"
+def appVersionCode = (System.getenv("CYCOM_ANDROID_VERSION_CODE") ?: "1").toInteger()
+
 android {
     namespace "site.cytechteam.cycomagent.accessibility"
     compileSdk 35
@@ -10,12 +23,33 @@ android {
         applicationId "site.cytechteam.cycomagent.accessibility"
         minSdk 30
         targetSdk 35
-        versionCode 1
-        versionName "0.1.0"
+        versionCode appVersionCode
+        versionName appVersionName
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(releaseStore)
+                storePassword releaseStorePassword
+                storeType releaseStoreType
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+        }
     }
 }

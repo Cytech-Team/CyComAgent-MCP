@@ -185,6 +185,7 @@ The runtime creates `$STATE_DIR/policy.json` on first start. Default:
   "allow_remote_targets": true,
   "allow_external_plugins": true,
   "allow_sensitive_android": false,
+  "allow_android_accessibility": false,
   "max_exec_timeout_seconds": 3600
 }
 ```
@@ -394,6 +395,7 @@ cycom targets ; cycom target add home nam@100.64.0.2:22 -i ~/.ssh/id_ed25519 ; c
 cycom state put app flag true ; cycom state get app flag
 cycom tools [filter] ; cycom call system_info '{}' ; echo '{"path":"/tmp"}' | cycom call fs_list -
 cycom open                 # print/open Mission Control
+cycom accessibility status|install|setup|tree   # no-Shizuku screen capture/UI bridge
 cycom completion bash      # also zsh, fish, powershell
 ```
 
@@ -441,6 +443,33 @@ Optional reboot autostart uses Termux:Boot:
 For the Google-Assistant-like phone layer, install the Termux `termux-api` command package plus the matching Termux:API add-on app. Termux:API exposes Android functionality to command-line clients and remains constrained by Android app permissions. CyComAgent uses semantic `assistant_*` tools first and retains an allowlisted `android_api_*` bridge for advanced capabilities. This does not provide device root.
 
 The mobile assistant surface includes device status, speech-to-text, TTS, notifications, location, clipboard, vibration, torch, SMS, calls, camera, microphone recording, contacts, SMS reading, and call-log access where the OS/device supports them. High-sensitivity operations are policy-gated and default to disabled with `allow_sensitive_android: false`.
+
+### Optional: Accessibility bridge (screen capture and UI control)
+
+Screenshot capture, UI-tree inspection, taps, long-press, swipes, scrolling and
+text entry into other apps use the optional CyCom Accessibility Bridge
+companion APK. It relies on Android's official AccessibilityService API and
+does **not** use Shizuku, ADB, USB debugging, or root.
+
+```sh
+cycom accessibility install   # download the release APK and open the installer
+cycom accessibility setup     # token, policy opt-in and allowlist instructions
+```
+
+After enabling the service and saving the token, opt in through
+`$HOME/.local/state/cycomagent/policy.json`:
+
+```json
+{
+  "allow_android_accessibility": true,
+  "android_accessibility_packages": ["com.example.app"]
+}
+```
+
+`android_accessibility_packages` is optional; when empty, every app is
+permitted once accessibility is enabled. When set, the runtime checks the
+foreground package before capture, UI-tree or input operations and refuses
+operations outside the allowlist. See `android-accessibility/README.md`.
 
 ## Run on macOS (experimental)
 
@@ -537,4 +566,4 @@ Use the single `cycom` command to detect the host and coordinate platform builds
 ./cycom release      # test + build + package + checksums for all supported targets
 ```
 
-The unified release currently includes Linux amd64, Android/Termux arm64, macOS arm64/amd64, and the Windows PowerShell bridge package. Native Android APK and iOS app packaging are not implemented yet; those require separate native app/signing pipelines. `./cycom release` only builds local artifacts. A pushed `v*` tag invokes GitHub Actions to publish the generated `dist/*` assets. See [Unified Release Architecture](docs/UNIFIED_RELEASE.md).
+The unified release currently includes Linux amd64, Android/Termux arm64, macOS arm64/amd64, the Windows PowerShell bridge package, and the optional `cycom-accessibility.apk` companion for no-Shizuku screen capture and UI automation. The Go runtime itself is still delivered to Android through Termux; iOS app packaging is not implemented. `./cycom release` only builds local artifacts. A pushed `v*` tag invokes GitHub Actions to publish the generated `dist/*` assets. See [Unified Release Architecture](docs/UNIFIED_RELEASE.md).

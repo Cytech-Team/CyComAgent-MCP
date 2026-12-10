@@ -215,6 +215,10 @@ public final class CyComAccessibilityService extends AccessibilityService {
             respondJSON(client, 200, tree);
             return;
         }
+        if ("GET".equals(method) && "/foreground".equals(path)) {
+            respondJSON(client, 200, readForeground());
+            return;
+        }
         if (!"POST".equals(method)) {
             respondJSON(client, 405, error("method not allowed"));
             return;
@@ -532,8 +536,29 @@ public final class CyComAccessibilityService extends AccessibilityService {
                 return result;
             }
             result.put("available", true);
+            result.put("foreground_package", safe(root.getPackageName()));
             result.put("root", nodeToJSON(root, 0, new int[]{0}));
             root.recycle();
+            return result;
+        });
+    }
+
+    private JSONObject readForeground() throws Exception {
+        return callOnMain(() -> {
+            JSONObject result = new JSONObject();
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) {
+                result.put("ok", false);
+                result.put("error", "no active accessibility window");
+                return result;
+            }
+            try {
+                result.put("ok", true);
+                result.put("package", safe(root.getPackageName()));
+                result.put("class", safe(root.getClassName()));
+            } finally {
+                root.recycle();
+            }
             return result;
         });
     }
@@ -546,6 +571,7 @@ public final class CyComAccessibilityService extends AccessibilityService {
         value.put("content_description", safe(node.getContentDescription()));
         value.put("view_id", safe(node.getViewIdResourceName()));
         value.put("class", safe(node.getClassName()));
+        value.put("package", safe(node.getPackageName()));
         value.put("bounds", new JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom));
         value.put("clickable", node.isClickable());
         value.put("editable", node.isEditable());

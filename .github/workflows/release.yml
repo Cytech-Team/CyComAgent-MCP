@@ -10,8 +10,59 @@ permissions:
   contents: write
 
 jobs:
+  android-apk:
+    name: Build CyCom Accessibility companion APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build companion APK
+        working-directory: android-accessibility
+        env:
+          CYCOM_ANDROID_KEYSTORE_BASE64: ${{ secrets.CYCOM_ANDROID_KEYSTORE_BASE64 }}
+          CYCOM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.CYCOM_ANDROID_KEYSTORE_PASSWORD }}
+          CYCOM_ANDROID_KEY_ALIAS: ${{ secrets.CYCOM_ANDROID_KEY_ALIAS }}
+          CYCOM_ANDROID_KEY_PASSWORD: ${{ secrets.CYCOM_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            export CYCOM_ANDROID_VERSION_NAME="${GITHUB_REF_NAME#v}"
+            CODE="$(printf '%s' "$CYCOM_ANDROID_VERSION_NAME" | awk -F'[.-]' '{printf "%d%02d%02d", $1, $2, $3}')"
+            export CYCOM_ANDROID_VERSION_CODE="$((10#$CODE))"
+          fi
+          if [ -n "$CYCOM_ANDROID_KEYSTORE_BASE64" ]; then
+            STORE="$RUNNER_TEMP/cycom-release.p12"
+            printf '%s' "$CYCOM_ANDROID_KEYSTORE_BASE64" | base64 -d > "$STORE"
+            chmod 600 "$STORE"
+            export CYCOM_ANDROID_KEYSTORE="$STORE"
+            gradle --no-daemon :app:assembleRelease
+            APK=app/build/outputs/apk/release/app-release.apk
+          else
+            echo "::warning::Android signing secrets are not configured; shipping a debug-signed APK."
+            gradle --no-daemon :app:assembleDebug
+            APK=app/build/outputs/apk/debug/app-debug.apk
+          fi
+          test -s "$APK"
+          mkdir -p ../dist-apk
+          cp "$APK" ../dist-apk/cycom-accessibility.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cycom-accessibility-apk
+          path: dist-apk/cycom-accessibility.apk
+
   release:
     name: Build unified release artifacts
+    needs: android-apk
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +79,15 @@ jobs:
           bash -n cycom
       - name: Test and build every supported platform
         run: ./cycom release
+      - uses: actions/download-artifact@v4
+        with:
+          name: cycom-accessibility-apk
+          path: dist
+      - name: Include companion APK in checksums
+        run: |
+          cd dist
+          test -s cycom-accessibility.apk
+          sha256sum cycom-accessibility.apk >> SHA256SUMS-sync
       - name: Verify release assets
         run: |
           test -s dist/CyComAgent-MCP-v"$(cat internal/buildinfo/VERSION)"-linux-amd64.tar.gz
@@ -36,6 +96,7 @@ jobs:
           test -s dist/CyComAgent-MCP-v"$(cat internal/buildinfo/VERSION)"-macos-amd64.tar.gz
           test -s dist/CyComAgent-MCP-v"$(cat internal/buildinfo/VERSION)"-windows.zip
           test -s dist/SHA256SUMS-sync
+          test -s dist/cycom-accessibility.apk
           test -s dist/cycomagent-linux-amd64
           test -s dist/cycomagent-root-linux-amd64
           test -s dist/cycomagent-android-arm64

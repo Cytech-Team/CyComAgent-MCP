@@ -80,6 +80,43 @@ func TestSensitiveAndroidRequiresExplicitOptIn(t *testing.T) {
 	}
 }
 
+func TestAndroidAccessibilityRequiresOptInAndHonorsAllowlist(t *testing.T) {
+	e, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Snapshot().AllowAndroidAccessibility {
+		t.Fatal("Android accessibility must default to disabled")
+	}
+	if err := e.BeforeCall(context.Background(), "android_accessibility_tree", nil); err == nil {
+		t.Fatal("expected Android accessibility to be denied by default")
+	}
+
+	cfg := e.Snapshot()
+	cfg.AllowAndroidAccessibility = true
+	cfg.AndroidAccessibilityPackages = []string{"com.example.*"}
+	data, _ := json.Marshal(cfg)
+	if err := os.WriteFile(e.File(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.BeforeCall(context.Background(), "android_accessibility_tree", nil); err != nil {
+		t.Fatalf("explicit opt-in should allow policy stage: %v", err)
+	}
+	cfg = e.Snapshot()
+	if !cfg.AndroidAccessibilityPackageAllowed("com.example.app") {
+		t.Fatal("allowlisted package should be permitted")
+	}
+	if cfg.AndroidAccessibilityPackageAllowed("com.other.app") {
+		t.Fatal("non-allowlisted package must be denied")
+	}
+	if cfg.AndroidAccessibilityPackageAllowed("") {
+		t.Fatal("empty package must be denied")
+	}
+}
+
 func TestRemoteJobExecutionPolicyIsNotImpliedByFullMode(t *testing.T) {
 	e, err := New(t.TempDir())
 	if err != nil {

@@ -114,7 +114,7 @@ func parseFlags(name string, args []string, def func(*flag.FlagSet)) ([]string, 
 }
 
 func shortcuts() []shortcut {
-	return []shortcut{
+	list := []shortcut{
 		// ---- run things
 		{"exec", "Run", "[-C dir] [-t secs] [--ctx desktop|user|service] [--sudo] <cmd...>", "Run a command on the runtime host (mirrors exit code)", cmdExec},
 		{"spawn", "Run", "[-C dir] <cmd...>", "Start a persistent background job", cmdSpawn},
@@ -199,6 +199,7 @@ func shortcuts() []shortcut {
 		// ---- misc
 		{"completion", "CLI", "bash|zsh|fish|powershell", "Print a shell completion script", cmdCompletion},
 	}
+	return append(list, accessibilityShortcuts()...)
 }
 
 // extractFlag removes "-f value" from anywhere in args (Go's flag package stops
