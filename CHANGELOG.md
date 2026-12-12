@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1-cycom-desktop-dev (source)
+
+- Add a first-class `cycom desktop` command group for the isolated agent workspace, screenshot capture, pointer/keyboard input, app tests, host leases and tracked host launches.
+- Keep `cycom call <tool> [json]` as the generic escape hatch for every MCP tool.
+- Add CLI shortcut tests covering workspace start, input, capture, app-test routing, lease requests and host outputs.
+
 ## 0.5.0-agent-workspace-dev (source)
 
 - Add `desktop_workspace` with two isolated engines: `agent-workspace-linux` (preferred) and a native Xvfb/openbox fallback managed by CyComAgent.
