@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0-agent-workspace-dev (source)
+
+- Add `desktop_workspace` with two isolated engines: `agent-workspace-linux` (preferred) and a native Xvfb/openbox fallback managed by CyComAgent.
+- Make `agent_workspace` the default desktop target for capture and input; `auto` never falls back to the user's current desktop. The legacy `headless` value remains an alias but is no longer advertised.
+- Add free-output viewer placement: scan every display output, prefer an output with no focused/in-use window, and restore the user's previous keyboard focus.
+- Add `desktop_app_test` for the brief app-test flow: free-output workspace by default, Allow lease when no output is free, headless fallback, and session-scoped cleanup.
+- Add `desktop_host_lease`, `desktop_host_launch`, `desktop_host_cleanup`, and `desktop_host_outputs` for explicit, time-boxed host tests with tracked process-group cleanup.
+- Add `host_input_mode` policy (never/approve/always), lease caps, crash-safe host test guards, and stale marker cleanup for native workspaces.
+- Preserve the 0.4.9 Android Accessibility companion, CyShell desktop context, Any App semantic tools, and unified cross-platform release pipeline.
+- Add free-output selection, lease expiry, process-group start-tick, agent JSON log-prefix, and policy regression tests.
+
 ## 0.4.9-android-accessibility-dev (source)
 
 - Ship the optional Android Accessibility Bridge companion APK with unified releases (`cycom-accessibility.apk`, checksummed), add stable release signing via repository secrets, and provide `cycom accessibility status|tree|setup|install` for on-device setup.

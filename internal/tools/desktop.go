@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,37 +22,44 @@ import (
 )
 
 func registerDesktop(r *registry.Registry, stateDir string, pe *policy.Engine) {
+	mgr := newDesktopManager(stateDir, pe)
 	must(r.Add(registry.Tool{
 		Name: "desktop_capture", Description: "Capture the selected target. On Android, uses the optional CyCom Accessibility companion service (no Shizuku, ADB or root); on desktop, uses the selected screenshot adapter. Returns native MCP image content and the saved local path.",
 		InputSchema: registry.ObjectSchema(map[string]any{
-			"output_path": registry.String("optional PNG output path; defaults under the runtime state directory"),
-			"target":      map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto prefers a running Agent Workspace and otherwise uses current; agent_workspace captures the isolated X11 desktop; current captures the physical desktop"},
+			"output_path":  registry.String("optional PNG output path; defaults under the runtime state directory"),
+			"target":       map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto/agent_workspace capture the isolated AI desktop and never fall back to the user desktop; current captures the physical desktop read-only"},
+			"workspace_id": registry.String("optional isolated workspace id; defaults to \"default\""),
 		}, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true},
 		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			return desktopCapture(ctx, raw, stateDir, pe)
+			return desktopCapture(ctx, raw, stateDir, pe, mgr)
 		},
 	}))
 	must(r.Add(registry.Tool{
 		Name: "desktop_input", Description: "Send input to the selected target. Android uses the CyCom Accessibility companion for taps, text, navigation, long-press, swipe and continuous drag (no Shizuku, ADB or root). Desktop targets use native input adapters.",
 		InputSchema: registry.ObjectSchema(map[string]any{
-			"action":      map[string]any{"type": "string", "enum": []string{"text", "key", "click", "mouse_move", "scroll", "long_press", "swipe", "drag"}},
-			"target":      map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto prefers a running Agent Workspace and otherwise uses current; agent_workspace targets the isolated X11 desktop; current targets the physical desktop"},
-			"text":        registry.String("text to type"),
-			"key":         registry.String("key or key chord, adapter-specific names accepted"),
-			"button":      registry.Integer("mouse button; 1=left, 2=middle, 3=right"),
-			"x":           registry.Integer("absolute x coordinate"),
-			"y":           registry.Integer("absolute y coordinate"),
-			"delta_x":     registry.Integer("horizontal scroll delta"),
-			"delta_y":     registry.Integer("vertical scroll delta"),
-			"start_x":     registry.Integer("swipe start x coordinate (Android)"),
-			"start_y":     registry.Integer("swipe start y coordinate (Android)"),
-			"end_x":       registry.Integer("swipe end x coordinate (Android)"),
-			"end_y":       registry.Integer("swipe end y coordinate (Android)"),
-			"duration_ms": registry.Integer("gesture duration in milliseconds (Android)"),
-			"hold_ms":     registry.Integer("hold duration before an Android drag (milliseconds)"),
+			"action":       map[string]any{"type": "string", "enum": []string{"text", "key", "click", "mouse_move", "scroll", "long_press", "swipe", "drag"}},
+			"target":       map[string]any{"type": "string", "enum": []string{"auto", "agent_workspace", "current"}, "description": "auto/agent_workspace target the isolated AI desktop and never fall back to the user desktop; current targets the physical desktop and requires a host lease on Linux"},
+			"workspace_id": registry.String("optional isolated workspace id; defaults to \"default\""),
+			"lease_id":     registry.String("host test lease id from desktop_host_lease; required for target=current on Linux"),
+			"text":         registry.String("text to type"),
+			"key":          registry.String("key or key chord, adapter-specific names accepted"),
+			"button":       registry.Integer("mouse button; 1=left, 2=middle, 3=right"),
+			"x":            registry.Integer("absolute x coordinate"),
+			"y":            registry.Integer("absolute y coordinate"),
+			"delta_x":      registry.Integer("horizontal scroll delta"),
+			"delta_y":      registry.Integer("vertical scroll delta"),
+			"start_x":      registry.Integer("swipe start x coordinate (Android)"),
+			"start_y":      registry.Integer("swipe start y coordinate (Android)"),
+			"end_x":        registry.Integer("swipe end x coordinate (Android)"),
+			"end_y":        registry.Integer("swipe end y coordinate (Android)"),
+			"duration_ms":  registry.Integer("gesture duration in milliseconds (Android)"),
+			"hold_ms":      registry.Integer("hold duration before an Android drag (milliseconds)"),
 		}, []string{"action"}), Source: "core",
-		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) { return desktopInput(ctx, raw, pe) },
+		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) { return desktopInput(ctx, raw, pe, mgr) },
 	}))
+	if runtime.GOOS == "linux" {
+		registerDesktopWorkspaceTools(r, mgr)
+	}
 	if runtime.GOOS == "android" {
 		must(r.Add(registry.Tool{Name: "android_accessibility_status", Description: "Check whether the no-Shizuku CyCom Accessibility companion is installed, enabled and reachable on this device.", InputSchema: registry.ObjectSchema(nil, nil), Source: "core", Annotations: map[string]any{"readOnlyHint": true}, Handler: func(context.Context, json.RawMessage) (any, error) {
 			_, status := androidAccessibilityStatus()
@@ -72,10 +78,11 @@ func registerDesktop(r *registry.Registry, stateDir string, pe *policy.Engine) {
 	}
 }
 
-func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string, pe *policy.Engine) (any, error) {
+func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string, pe *policy.Engine, mgr desktopManager) (any, error) {
 	var in struct {
-		OutputPath string `json:"output_path"`
-		Target     string `json:"target"`
+		OutputPath  string `json:"output_path"`
+		Target      string `json:"target"`
+		WorkspaceID string `json:"workspace_id"`
 	}
 	if err := decode(raw, &in); err != nil {
 		return nil, err
@@ -85,20 +92,22 @@ func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string, p
 			return nil, err
 		}
 	}
-	if in.Target == "" {
-		in.Target = "auto"
-	}
-	if in.Target != "current" && in.Target != "auto" && in.Target != "agent_workspace" {
-		return nil, fmt.Errorf("unsupported capture target %q; supported targets are auto, agent_workspace, and current", in.Target)
-	}
-	if in.Target == "auto" {
-		if runtime.GOOS == "android" {
-			in.Target = "current"
-		} else if _, _, err := agentWorkspaceEnvironment(); err == nil {
+	if in.Target == "" || in.Target == "auto" {
+		if runtime.GOOS == "linux" {
 			in.Target = "agent_workspace"
 		} else {
 			in.Target = "current"
 		}
+	}
+	if in.Target == "headless" {
+		// Legacy alias; not advertised in the schema.
+		in.Target = "agent_workspace"
+	}
+	if in.Target != "current" && in.Target != "agent_workspace" {
+		return nil, fmt.Errorf("unsupported capture target %q; supported targets are auto, agent_workspace, and current", in.Target)
+	}
+	if runtime.GOOS == "android" && in.Target == "agent_workspace" {
+		return nil, fmt.Errorf("agent_workspace is only supported on desktop Linux")
 	}
 	path := in.OutputPath
 	if path == "" {
@@ -108,28 +117,23 @@ func desktopCapture(ctx context.Context, raw json.RawMessage, stateDir string, p
 		}
 		path = filepath.Join(dir, fmt.Sprintf("desktop-%d.png", time.Now().UnixMilli()))
 	}
-	var adapter, display string
-	var failures []string
-	var err error
 	if in.Target == "agent_workspace" {
-		adapter, display, failures, err = captureAgentWorkspace(ctx, path)
-	} else {
-		adapter, failures, err = captureDesktopAdaptive(ctx, path)
+		v, err := mgr.WorkspaceCapture(ctx, normalizeWorkspaceID(in.WorkspaceID), path)
+		if err != nil {
+			return nil, err
+		}
+		meta, _ := v.(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["target"] = "agent_workspace"
+		return desktopImageResult(path, meta)
 	}
+	adapter, failures, err := captureDesktopAdaptive(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return registry.RichResult{
-		Structured: map[string]any{"path": path, "adapter": adapter, "target": in.Target, "display": display, "bytes": len(data), "mime_type": "image/png", "fallback_failures": failures},
-		Content: []map[string]any{
-			{"type": "text", "text": fmt.Sprintf("Desktop capture via %s (%s)", adapter, path)},
-			{"type": "image", "data": base64.StdEncoding.EncodeToString(data), "mimeType": "image/png"},
-		},
-	}, nil
+	return desktopImageResult(path, map[string]any{"target": "current", "adapter": adapter, "fallback_failures": failures})
 }
 
 type desktopCommandCandidate struct {
@@ -270,51 +274,41 @@ func captureDesktopCandidates(ctx context.Context, path string, env []string, ca
 	return "", failures, fmt.Errorf("all desktop capture adapters failed: %s", strings.Join(failures, "; "))
 }
 
-func desktopInput(ctx context.Context, raw json.RawMessage, pe *policy.Engine) (any, error) {
+func desktopInput(ctx context.Context, raw json.RawMessage, pe *policy.Engine, mgr desktopManager) (any, error) {
 	var in struct {
-		Action     string `json:"action"`
-		Target     string `json:"target"`
-		Text       string `json:"text"`
-		Key        string `json:"key"`
-		Button     int    `json:"button"`
-		X          int    `json:"x"`
-		Y          int    `json:"y"`
-		DeltaX     int    `json:"delta_x"`
-		DeltaY     int    `json:"delta_y"`
-		StartX     int    `json:"start_x"`
-		StartY     int    `json:"start_y"`
-		EndX       int    `json:"end_x"`
-		EndY       int    `json:"end_y"`
-		DurationMS int    `json:"duration_ms"`
-		HoldMS     int    `json:"hold_ms"`
+		Action      string `json:"action"`
+		Target      string `json:"target"`
+		WorkspaceID string `json:"workspace_id"`
+		LeaseID     string `json:"lease_id"`
+		Text        string `json:"text"`
+		Key         string `json:"key"`
+		Button      int    `json:"button"`
+		X           int    `json:"x"`
+		Y           int    `json:"y"`
+		DeltaX      int    `json:"delta_x"`
+		DeltaY      int    `json:"delta_y"`
+		StartX      int    `json:"start_x"`
+		StartY      int    `json:"start_y"`
+		EndX        int    `json:"end_x"`
+		EndY        int    `json:"end_y"`
+		DurationMS  int    `json:"duration_ms"`
+		HoldMS      int    `json:"hold_ms"`
 	}
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
 
-	if in.Target == "" {
-		in.Target = "auto"
-	}
-	if in.Target == "auto" {
-		if runtime.GOOS == "android" {
-			in.Target = "current"
-		} else if _, _, err := agentWorkspaceEnvironment(); err == nil {
+	if in.Target == "" || in.Target == "auto" {
+		if runtime.GOOS == "linux" {
 			in.Target = "agent_workspace"
 		} else {
 			in.Target = "current"
 		}
 	}
-	if in.Target == "agent_workspace" {
-		return desktopInputAgentWorkspace(ctx, in.Action, in.Text, in.Key, in.Button, in.X, in.Y, in.DeltaX, in.DeltaY)
+	if in.Target == "headless" {
+		// Legacy alias; not advertised in the schema.
+		in.Target = "agent_workspace"
 	}
-	if in.Target != "current" {
-		return nil, fmt.Errorf("unsupported desktop target %q", in.Target)
-	}
-
-	// Reaching this path means target=current was selected explicitly or auto
-	// fell back because no Agent Workspace is running. Use only the physical
-	// login-session environment for this target.
-	inputEnv := desktopEnvironment()
 	var rawFields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &rawFields)
 	_, hasX := rawFields["x"]
@@ -325,6 +319,22 @@ func desktopInput(ctx context.Context, raw json.RawMessage, pe *policy.Engine) (
 		StartX: in.StartX, StartY: in.StartY, EndX: in.EndX, EndY: in.EndY,
 		DurationMS: in.DurationMS, HoldMS: in.HoldMS, HasPosition: hasX && hasY,
 	}
+	if in.Target == "agent_workspace" {
+		return mgr.WorkspaceInput(ctx, normalizeWorkspaceID(in.WorkspaceID), request)
+	}
+	if in.Target != "current" {
+		return nil, fmt.Errorf("unsupported desktop target %q", in.Target)
+	}
+	if runtime.GOOS == "linux" {
+		if err := mgr.HostLeaseValidate(ctx, in.LeaseID); err != nil {
+			return nil, err
+		}
+	}
+
+	// Reaching this path means target=current was selected explicitly and, on
+	// Linux, a valid host lease was provided. Use only the physical
+	// login-session environment for this target.
+	inputEnv := desktopEnvironment()
 	if isLabwcDesktopEnvironment(inputEnv) && runtime.GOOS == "linux" {
 		return desktopInputLabwc(ctx, request, inputEnv)
 	}

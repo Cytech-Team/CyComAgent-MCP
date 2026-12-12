@@ -99,36 +99,82 @@ The system runtime intentionally remains a boot-time service, but GUI programs, 
 
 When the bridge is absent, service/headless execution keeps working normally. Explicit `desktop`/`user` execution returns a clear unavailable error instead of silently falling back into the wrong cgroup.
 
-### Desktop — 2
+### Desktop — isolated agent workspace and host lease
 
-`desktop_capture`, `desktop_input`
+`desktop_capture`, `desktop_input`, `desktop_workspace`, `desktop_app_test`,
+`desktop_host_lease`, `desktop_host_launch`, `desktop_host_cleanup`,
+`desktop_host_outputs`
 
-Adapters are selected from available host capabilities rather than hard-coding a desktop environment. The desktop runtime currently detects wlroots/Wayland, libei tooling, desktop portals, X11/XTest, Linux uinput fallback, and the macOS path, then scores available adapters per capability.
+The default desktop for AI work is an isolated agent workspace, never the
+user's physical desktop. Two engines back the same `agent_workspace` target:
 
-`desktop_input` accepts `target=current|headless|auto`. `current` keeps the normal desktop behavior. On Linux, `headless` reads the dedicated CyCom AI Wayland socket and sends compositor-scoped virtual pointer/keyboard events with `wlrctl`/`wtype`. If that isolated compositor or socket is unavailable, the call **fails closed**; it does not fall back to `ydotool`/uinput and risk moving the user's physical-session pointer. `auto` is reserved for router-driven target selection and currently retains normal current-desktop behavior unless a more specific route is selected.
+- **agent-workspace-linux** (preferred) — a hidden Xvfb + openbox workspace with
+  app tracking, screenshots, pointer/keyboard input, clipboard, and app cleanup.
+- **native-xvfb** (fallback) — a minimal Xvfb + openbox workspace managed
+  directly by CyComAgent when `agent-workspace-linux` is unavailable.
 
-Example isolated input call:
+`desktop_input` accepts `target=auto|agent_workspace|current`. `auto` and
+`agent_workspace` always resolve to the isolated workspace and **never fall
+back** to the current desktop. `current` is explicit and, on Linux, requires a
+valid `lease_id` from `desktop_host_lease`; without one the call fails closed.
+The legacy `headless` value is accepted as an alias for `agent_workspace` but
+is no longer advertised.
+
+`desktop_capture` accepts the same targets. `current` is read-only observation
+of the user's desktop; it does not inject input. Android keeps its existing
+Accessibility companion path.
+
+`desktop_workspace` manages the isolated desktop with actions `status`,
+`list`, `start`, `stop`, `cleanup`, `present`, `engines`, and `launch`.
+Starting is automatic on first capture/input. `present` scans every enabled
+display output, picks one with no focused/in-use window (preferring a
+completely empty output), opens the workspace viewer there, and restores the
+user's previous keyboard focus. If no free output exists, the workspace stays
+headless; it is never opened on the user's active output.
+
+`desktop_host_outputs` reports the output map and the free output selected by
+the same rule. A host test is explicit and time-boxed:
+
+1. `desktop_host_lease action=request` shows an Allow dialog (unless policy
+   `host_input_mode=always`) and returns a lease id.
+2. `desktop_host_launch` starts a tracked test app under that lease.
+3. Releasing the lease, lease expiry, or `desktop_host_cleanup` kills every
+   tracked process group and restores the previously focused window.
+
+Policy defaults are `host_input_mode=approve`, `host_lease_max_seconds=120`,
+and `host_lease_prompt_seconds=30`. `host_input_mode=never` disables host
+input entirely. A detached guard also kills tracked host test apps if
+CyComAgent crashes.
+
+For the "test an app briefly" flow, use `desktop_app_test`: it picks a free
+output for an isolated workspace, asks for a time-boxed host lease when no free
+output exists, falls back to a headless workspace if the user declines, and
+`action=cleanup` stops the workspace or releases the lease and kills every
+tracked test app.
 
 ```json
-{
-  "target": "headless",
-  "action": "mouse_move",
-  "x": 640,
-  "y": 360
-}
+{"tool":"desktop_workspace","arguments":{"action":"start","id":"default","purpose":"QA run"}}
+{"tool":"desktop_input","arguments":{"target":"agent_workspace","action":"click","x":640,"y":360}}
+{"tool":"desktop_workspace","arguments":{"action":"present","id":"default"}}
+{"tool":"desktop_workspace","arguments":{"action":"stop","id":"default"}}
 ```
 
 The isolated Linux layout is intentionally separate from the physical session:
 
 ```text
 User desktop                    AI desktop
-wayland-0                       wayland-1
-eDP-1 / HDMI-A-1               HEADLESS-1
+wayland-0                       Xvfb :90 / :100
+eDP-1 / HDMI-A-1               workspace root
 physical mouse + keyboard       virtual pointer + keyboard
 normal apps / games             AI-controlled apps
 ```
 
-`ydotool`/uinput remains an explicit global fallback for environments that need it, but it is not classified as isolated input.
+`desktop_workspace present` puts the AI desktop viewer on a free physical
+output when one exists. `ydotool`/uinput and the old global input adapters are
+reachable only through `desktop_input target=current` with a valid host lease;
+they are never used as an implicit fallback. See
+[Agent Workspace](docs/AGENT_WORKSPACE.md) for the full routing, policy and
+cleanup rules.
 
 ### Optional Linux Any App tools
 
@@ -250,7 +296,7 @@ This keeps application-specific capabilities outside the generic core.
 
 ## Platform status
 
-- Linux: supported (Full Power path, systemd/root broker available when configured). Wayland development builds also support capability-aware desktop routing and an isolated headless AI compositor path on compatible wlroots setups.
+- Linux: supported (Full Power path, systemd/root broker available when configured). Desktop work defaults to an isolated agent workspace (`agent-workspace-linux` or native Xvfb); host input requires an explicit, time-boxed lease.
 - Android / Termux arm64: development support as a **`mobile_assistant`** runtime (non-root core + semantic Android assistant tools + runit service adapter). Android device root / `su` is **not supported and not planned**. `sudo` on remote SSH targets or inside a non-root userspace/container such as proot remains allowed where that environment provides it.
 - Windows 10/11: development support through the bundled Windows-native PowerShell bridge under `platform/windows` (6 native tools, loopback-only MCP, token auth, optional SYSTEM startup task). This bridge is intentionally smaller than the Linux core and is not yet feature-parity.
 - macOS 12+ (experimental): portable Go core builds for Apple Silicon arm64 and Intel amd64, user-level `launchd`/LaunchAgent integration, built-in `screencapture`, and AppleScript/optional `cliclick` desktop input adapters. Local root broker is not supported. This path is CI-validated but has not yet been tested on the project owner's physical Mac hardware.

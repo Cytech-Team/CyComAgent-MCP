@@ -37,10 +37,17 @@ func main() {
 	allowRemote := flag.Bool("allow-unauthenticated-remote", runtime.EnvBool("CYCOM_ALLOW_UNAUTHENTICATED_REMOTE", false), "allow non-loopback HTTP bind without CYCOM_TOKEN")
 	sessionBridge := flag.Bool("session-bridge", false, "run the per-login-session execution bridge instead of the MCP runtime")
 	sessionSocket := flag.String("session-socket", envOr("CYCOM_SESSION_SOCKET", sessionbridge.DefaultSocketPath()), "desktop session bridge unix socket")
+	hostLeaseGuard := flag.Int("host-lease-guard", 0, "internal: host lease process-group guard")
+	hostLeaseGuardStart := flag.Uint64("host-lease-guard-start", 0, "internal: guarded process start ticks")
+	hostLeaseGuardUntil := flag.Int64("host-lease-guard-until", 0, "internal: guard deadline unix seconds")
 	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVer {
 		fmt.Println(buildinfo.FullVersion())
+		return
+	}
+	if *hostLeaseGuard > 0 {
+		runHostLeaseGuard(*hostLeaseGuard, *hostLeaseGuardStart, *hostLeaseGuardUntil)
 		return
 	}
 	if *sessionBridge {
@@ -69,7 +76,7 @@ func main() {
 	} else if goruntime.GOOS == "darwin" {
 		instructions = "CyComAgent is running in experimental macOS mode. The portable Go core is available; launchd, screencapture and AppleScript/cliclick adapters may require normal macOS TCC permissions. Local privileged execution is intentionally unavailable until a native macOS privilege broker exists."
 	} else if goruntime.GOOS == "linux" {
-		instructions = "CyComAgent is running in Linux computer_runtime mode. When anyapp_* tools are available, prefer anyapp_get_app_state plus semantic/window-targeted anyapp actions for GUI work; use desktop_capture/desktop_input as generic fallback tools. For process_exec/process_spawn, use execution_context=desktop when launching GUI apps or commands that need the active login session (Polkit, notifications, portals, keyrings, clipboard/compositor access); use service for daemon/headless work. Use structured filesystem/process/service/network tools for non-GUI operations."
+		instructions = "CyComAgent is running in Linux computer_runtime mode. GUI work defaults to the isolated agent workspace: use desktop_workspace to start/present/cleanup it and desktop_input/desktop_capture with target=agent_workspace. Never use target=current to observe or control the user's desktop without an approved desktop_host_lease; target=auto never falls back to the host. For read-only host observation and semantic/window-targeted actions, prefer anyapp_get_app_state plus anyapp_* actions, which do not synthesize host pointer/keyboard events. For a brief app test, prefer desktop_app_test, which picks a free output, requests a host lease only when no output is free, falls back to a headless workspace, and cleans up with action=cleanup. For process_exec/process_spawn, use execution_context=desktop when launching GUI apps or commands that need the active login session (Polkit, notifications, portals, keyrings, clipboard/compositor access); use service for daemon/headless work. Use structured filesystem/process/service/network tools for non-GUI operations."
 	}
 	rt, err := runtime.New(runtime.Config{Version: buildinfo.FullVersion(), StateDir: *stateDir, PluginDir: *pluginDir, RootSocket: *rootSocket, StrictMCP: *strict, Instructions: instructions})
 	if err != nil {
