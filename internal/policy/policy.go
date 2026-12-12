@@ -23,6 +23,17 @@ type Config struct {
 	AllowAndroidAccessibility    bool     `json:"allow_android_accessibility"`
 	AndroidAccessibilityPackages []string `json:"android_accessibility_packages,omitempty"`
 	MaxExecTimeoutSeconds        int      `json:"max_exec_timeout_seconds"`
+
+	// HostInputMode controls whether the AI may ever inject pointer/keyboard
+	// events into the user's physical desktop. "never" disables host input
+	// completely. "approve" (the default) requires an explicit, time-boxed
+	// Allow dialog for every host test lease. "always" skips the dialog and is
+	// intentionally dangerous; use it only on dedicated machines.
+	HostInputMode string `json:"host_input_mode,omitempty"`
+	// HostLeaseMaxSeconds caps a single host test lease.
+	HostLeaseMaxSeconds int `json:"host_lease_max_seconds,omitempty"`
+	// HostLeasePromptSeconds caps how long the Allow dialog waits for a reply.
+	HostLeasePromptSeconds int `json:"host_lease_prompt_seconds,omitempty"`
 }
 
 type Engine struct {
@@ -40,6 +51,9 @@ func Default() Config {
 		AllowSensitiveAndroid:     false,
 		AllowAndroidAccessibility: false,
 		MaxExecTimeoutSeconds:     3600,
+		HostInputMode:             "approve",
+		HostLeaseMaxSeconds:       120,
+		HostLeasePromptSeconds:    30,
 	}
 }
 
@@ -87,6 +101,26 @@ func (e *Engine) Reload() error {
 	}
 	if cfg.MaxExecTimeoutSeconds <= 0 {
 		cfg.MaxExecTimeoutSeconds = 3600
+	}
+	cfg.HostInputMode = strings.ToLower(strings.TrimSpace(cfg.HostInputMode))
+	switch cfg.HostInputMode {
+	case "":
+		cfg.HostInputMode = "approve"
+	case "never", "approve", "always":
+	default:
+		return fmt.Errorf("unknown host_input_mode %q (want never, approve, or always)", cfg.HostInputMode)
+	}
+	if cfg.HostLeaseMaxSeconds <= 0 {
+		cfg.HostLeaseMaxSeconds = 120
+	}
+	if cfg.HostLeaseMaxSeconds > 3600 {
+		cfg.HostLeaseMaxSeconds = 3600
+	}
+	if cfg.HostLeasePromptSeconds <= 0 {
+		cfg.HostLeasePromptSeconds = 30
+	}
+	if cfg.HostLeasePromptSeconds > 300 {
+		cfg.HostLeasePromptSeconds = 300
 	}
 	e.mu.Lock()
 	e.cfg = cfg
@@ -151,10 +185,12 @@ func (e *Engine) BeforeCall(_ context.Context, tool string, args json.RawMessage
 			return fmt.Errorf("policy did not allow tool %s", tool)
 		}
 	}
-	if cfg.Mode == "readonly" && isMutation(tool) {
+	var obj map[string]any
+	_ = json.Unmarshal(args, &obj)
+	if cfg.Mode == "readonly" && isMutation(tool, obj) {
 		return fmt.Errorf("policy readonly mode denied mutating tool %s", tool)
 	}
-	if cfg.Mode == "safe" && isHighImpact(tool) {
+	if cfg.Mode == "safe" && isHighImpact(tool, obj) {
 		return fmt.Errorf("policy safe mode denied high-impact tool %s", tool)
 	}
 	if isSensitiveAndroid(tool) && !cfg.AllowSensitiveAndroid {
@@ -163,8 +199,6 @@ func (e *Engine) BeforeCall(_ context.Context, tool string, args json.RawMessage
 	if tool == "android_accessibility_tree" && !cfg.AllowAndroidAccessibility {
 		return fmt.Errorf("policy denied Android accessibility bridge; set allow_android_accessibility=true to opt in")
 	}
-	var obj map[string]any
-	_ = json.Unmarshal(args, &obj)
 	if v, _ := obj["privileged"].(bool); v && !cfg.AllowPrivileged {
 		return fmt.Errorf("policy denied privileged execution")
 	}
@@ -194,12 +228,25 @@ func match(pattern, name string) bool {
 	return err == nil && ok
 }
 
-func isMutation(tool string) bool {
+func isMutation(tool string, args map[string]any) bool {
 	if strings.HasPrefix(tool, "fs_") {
 		return tool != "fs_list" && tool != "fs_read" && tool != "fs_search" && tool != "fs_stat"
 	}
 	if strings.HasPrefix(tool, "state_") {
 		return tool != "state_get" && tool != "state_list"
+	}
+	switch tool {
+	case "desktop_workspace":
+		action, _ := args["action"].(string)
+		return action != "status" && action != "list" && action != "engines"
+	case "desktop_host_lease":
+		action, _ := args["action"].(string)
+		return action != "status"
+	case "desktop_app_test":
+		action, _ := args["action"].(string)
+		return action != "status"
+	case "desktop_host_outputs":
+		return false
 	}
 	switch tool {
 	case "system_info", "system_env", "network_request", "network_tcp", "network_resolve", "capabilities_list", "process_inspect", "job_list", "job_get", "job_tail", "desktop_capture", "audit_tail", "policy_get", "target_list", "target_get", "target_probe", "assistant_device_status", "assistant_location", "assistant_clipboard_get", "assistant_contacts", "assistant_sms_list", "assistant_call_log":
@@ -209,10 +256,27 @@ func isMutation(tool string) bool {
 	}
 }
 
-func isHighImpact(tool string) bool {
+func isHighImpact(tool string, args map[string]any) bool {
 	switch tool {
-	case "fs_remove", "process_signal", "job_signal", "service_control", "target_remove", "target_exec", "target_copy", "desktop_input", "plugins_reload", "android_api_call":
+	case "fs_remove", "process_signal", "job_signal", "service_control", "target_remove", "target_exec", "target_copy", "plugins_reload", "android_api_call", "desktop_host_launch":
 		return true
+	case "desktop_input":
+		target, _ := args["target"].(string)
+		target = strings.ToLower(strings.TrimSpace(target))
+		// auto and the legacy headless alias resolve to the isolated agent
+		// workspace. Only an explicit current-desktop target can touch the
+		// user's physical input.
+		return target == "current"
+	case "desktop_host_lease":
+		action, _ := args["action"].(string)
+		return action == "request" || action == ""
+	case "desktop_app_test":
+		action, _ := args["action"].(string)
+		if action != "start" && action != "" {
+			return false
+		}
+		allowHost, ok := args["allow_host"].(bool)
+		return !ok || allowHost
 	}
 	return false
 }

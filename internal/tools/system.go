@@ -430,7 +430,7 @@ func capabilities(r *registry.Registry, deps systemDeps) map[string]any {
 		)
 	}
 	sort.Strings(names)
-	return map[string]any{"tools": names, "binaries": found, "adapters": adapters, "desktop_runtime": desktopruntime.Detect(), "plugins": deps.Plugins.Names(), "targets": deps.Targets.List(), "root_broker": deps.Broker.Available(), "desktop_session_bridge": sessionStatus, "local_privilege_supported": platform.SupportsLocalPrivilege(), "android_device_root_support": func() string {
+	return map[string]any{"tools": names, "binaries": found, "adapters": adapters, "desktop_runtime": desktopruntime.Detect(), "desktop_workspace": desktopWorkspaceCapabilities(deps.StateDir, deps.Policy), "plugins": deps.Plugins.Names(), "targets": deps.Targets.List(), "root_broker": deps.Broker.Available(), "desktop_session_bridge": sessionStatus, "local_privilege_supported": platform.SupportsLocalPrivilege(), "android_device_root_support": func() string {
 		if platform.IsAndroidHybrid() {
 			return "runtime_root"
 		}
