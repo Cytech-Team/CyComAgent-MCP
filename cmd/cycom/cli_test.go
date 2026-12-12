@@ -219,7 +219,7 @@ func TestCompletionAndHelp(t *testing.T) {
 	}
 	var o, e bytes.Buffer
 	run([]string{"help"}, &o, &e)
-	for _, want := range []string{"exec", "ls", "target", "state", "completion"} {
+	for _, want := range []string{"exec", "ls", "target", "state", "completion", "desktop"} {
 		if !strings.Contains(o.String(), want) {
 			t.Errorf("help missing %s", want)
 		}
@@ -345,5 +345,84 @@ func TestHealthAndBoot(t *testing.T) {
 	}
 	if code := run([]string{"boot", "sideways"}, &o, &e); code != 1 {
 		t.Errorf("boot usage: %d", code)
+	}
+}
+
+func TestDesktopShortcutsAgainstFake(t *testing.T) {
+	var got []map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params struct {
+				Name string         `json:"name"`
+				Args map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		got = append(got, map[string]any{"tool": req.Params.Name, "args": req.Params.Args})
+		structured := map[string]any{"ok": true, "path": "/tmp/x.png", "adapter": "fake", "free": true, "selected": map[string]any{"name": "eDP-1"}, "workspace": map[string]any{"id": "ws"}, "session": map[string]any{"id": "s1"}, "lease": map[string]any{"id": "l1"}}
+		b, _ := json.Marshal(structured)
+		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"structuredContent":` + string(b) + `,"content":[{"type":"text","text":"{}"}]}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	do := func(args ...string) (int, string, string) {
+		var o, e bytes.Buffer
+		code := run(append([]string{"--url", srv.URL}, args...), &o, &e)
+		return code, o.String(), e.String()
+	}
+	last := func() map[string]any { return got[len(got)-1]["args"].(map[string]any) }
+
+	if code, _, errOut := do("desktop", "start", "--id", "ws", "--engine", "native-xvfb", "--purpose", "qa"); code != 0 {
+		t.Fatalf("desktop start: %d %s", code, errOut)
+	}
+	if got[len(got)-1]["tool"] != "desktop_workspace" || last()["action"] != "start" || last()["id"] != "ws" || last()["engine"] != "native-xvfb" || last()["purpose"] != "qa" {
+		t.Fatalf("start args: %v", got[len(got)-1])
+	}
+
+	if code, _, errOut := do("desktop", "input", "--target", "agent_workspace", "click", "--x", "10", "--y", "20"); code != 0 {
+		t.Fatalf("desktop input: %d %s", code, errOut)
+	}
+	if last()["action"] != "click" || last()["target"] != "agent_workspace" || last()["x"] != float64(10) || last()["y"] != float64(20) {
+		t.Fatalf("input args: %v", last())
+	}
+
+	code, out, errOut := do("desktop", "capture", "--output", "/tmp/x.png")
+	if code != 0 || !strings.Contains(out, "/tmp/x.png") {
+		t.Fatalf("capture: %d %q %q", code, out, errOut)
+	}
+	if got[len(got)-1]["tool"] != "desktop_capture" || last()["output_path"] != "/tmp/x.png" {
+		t.Fatalf("capture args: %v", last())
+	}
+
+	if code, _, errOut := do("desktop", "test", "start", "--present=false", "--allow-host=false", "--", "sleep", "5"); code != 0 {
+		t.Fatalf("desktop test start: %d %s", code, errOut)
+	}
+	if got[len(got)-1]["tool"] != "desktop_app_test" || last()["action"] != "start" || last()["present"] != false || last()["allow_host"] != false {
+		t.Fatalf("app test args: %v", last())
+	}
+	if cmds, ok := last()["command"].([]any); !ok || len(cmds) != 2 || cmds[0] != "sleep" || cmds[1] != "5" {
+		t.Fatalf("app test command: %v", last()["command"])
+	}
+
+	if code, _, errOut := do("desktop", "lease", "request", "--app", "editor", "--seconds", "10"); code != 0 {
+		t.Fatalf("desktop lease: %d %s", code, errOut)
+	}
+	if got[len(got)-1]["tool"] != "desktop_host_lease" || last()["action"] != "request" || last()["app"] != "editor" || last()["seconds"] != float64(10) {
+		t.Fatalf("lease args: %v", last())
+	}
+
+	if code, _, errOut := do("desktop", "host", "outputs"); code != 0 {
+		t.Fatalf("desktop host outputs: %d %s", code, errOut)
+	}
+	if got[len(got)-1]["tool"] != "desktop_host_outputs" {
+		t.Fatalf("host outputs tool: %v", got[len(got)-1])
+	}
+
+	if code, out, _ := do("desktop"); code != 0 || !strings.Contains(out, "Desktop commands:") {
+		t.Fatalf("desktop usage: %d %q", code, out)
+	}
+	if code, _, errOut := do("desktop", "bogus"); code != 1 || !strings.Contains(errOut, "unknown desktop subcommand") {
+		t.Fatalf("desktop bad subcommand: %d %q", code, errOut)
 	}
 }

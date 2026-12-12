@@ -178,6 +178,8 @@ func shortcuts() []shortcut {
 			return s.show("system_env", map[string]any{"names": a})
 		}},
 		{"caps", "System", "", "Runtime capabilities", func(s *sctx, _ []string) error { return s.show("capabilities_list", nil) }},
+		// ---- desktop
+		{"desktop", "Desktop", "status|list|engines|start|stop|cleanup|present|launch|capture|input|test|lease|host ...", "Isolated agent desktop, capture/input, app tests, host leases", cmdDesktop},
 		{"policy", "System", "", "Show the active policy", func(s *sctx, _ []string) error { return s.show("policy_get", nil) }},
 		{"audit", "System", "[-n N]", "Recent audit events", cmdAudit},
 		{"sessions", "System", "", "List sessions", func(s *sctx, _ []string) error { return s.show("session_list", nil) }},
