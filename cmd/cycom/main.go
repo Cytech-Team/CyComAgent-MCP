@@ -38,6 +38,7 @@ Commands:
   logs [-n N] [-f]            Show service logs
   tools [filter]              List MCP tools exposed by the runtime
   call <tool> [json|-]        Call a tool; JSON args inline, or '-' for stdin
+  desktop ...                 Isolated desktop, capture/input, app tests, host leases
   config                      Show resolved CLI configuration
   version                     Print CLI version
   help                        Show this help
