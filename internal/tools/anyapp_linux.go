@@ -22,6 +22,10 @@ import (
 const (
 	defaultAnyAppBackend     = "/opt/codex-desktop/resources/plugins/openai-bundled/plugins/computer-use/bin/codex-computer-use-linux"
 	defaultAnyAppCallTimeout = 20 * time.Second
+	// The first keyboard or pointer input in a helper process can open the
+	// desktop portal's consent dialog. Killing the helper drops the grant, so
+	// the next call asks again; leave time for a person to answer.
+	anyAppInputCallTimeout = 60 * time.Second
 )
 
 type anyAppToolSpec struct {
@@ -153,12 +157,6 @@ func discoverAnyAppTools(binary string) ([]anyAppToolSpec, error) {
 }
 
 func (c *anyAppClient) callTool(ctx context.Context, tool string, raw json.RawMessage) (any, error) {
-	// Desktop backends can block indefinitely when a compositor removes or
-	// reconfigures outputs (for example physical -> headless-only). Bound every
-	// call so a wedged capture/portal cannot stall CyComAgent or its tunnel.
-	callCtx, cancel := context.WithTimeout(ctx, defaultAnyAppCallTimeout)
-	defer cancel()
-	ctx = callCtx
 	if len(raw) == 0 || string(raw) == "null" {
 		raw = json.RawMessage(`{}`)
 	}
@@ -169,6 +167,12 @@ func (c *anyAppClient) callTool(ctx context.Context, tool string, raw json.RawMe
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Desktop backends can block indefinitely when a compositor removes or
+	// reconfigures outputs (for example physical -> headless-only). Bound every
+	// call so a wedged capture/portal cannot stall CyComAgent or its tunnel.
+	// The clock starts after the lock so queued calls keep their full budget.
+	ctx, cancel := context.WithTimeout(ctx, anyAppCallTimeout(tool))
+	defer cancel()
 	if err := c.ensureStartedLocked(ctx); err != nil {
 		return nil, err
 	}
@@ -177,6 +181,9 @@ func (c *anyAppClient) callTool(ctx context.Context, tool string, raw json.RawMe
 		"arguments": arguments,
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && anyAppIsInputTool(tool) {
+			return nil, fmt.Errorf("Any App %s timed out: if the desktop is showing a remote control permission dialog, approve it and retry; check the screen first because input may be partly applied: %w", tool, err)
+		}
 		return nil, err
 	}
 	var call anyAppCallResult
@@ -194,6 +201,21 @@ func (c *anyAppClient) callTool(ctx context.Context, tool string, raw json.RawMe
 		structured = map[string]any{"ok": true, "backend": "codex-computer-use-linux", "tool": tool}
 	}
 	return registry.RichResult{Structured: structured, Content: call.Content}, nil
+}
+
+func anyAppIsInputTool(tool string) bool {
+	switch tool {
+	case "click", "drag", "press_key", "scroll", "type_text":
+		return true
+	}
+	return false
+}
+
+func anyAppCallTimeout(tool string) time.Duration {
+	if anyAppIsInputTool(tool) {
+		return anyAppInputCallTimeout
+	}
+	return defaultAnyAppCallTimeout
 }
 
 // Keep KWin's uint64 window IDs exact across the MCP bridge. Decoding

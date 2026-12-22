@@ -271,3 +271,14 @@ func TestAnyAppCancellationStopsHelper(t *testing.T) {
 		t.Fatalf("recovery failed: %v", err)
 	}
 }
+
+func TestAnyAppInputToolsGetTimeForConsent(t *testing.T) {
+	for _, tool := range []string{"click", "drag", "press_key", "scroll", "type_text"} {
+		if got := anyAppCallTimeout(tool); got != anyAppInputCallTimeout {
+			t.Errorf("%s timeout = %v", tool, got)
+		}
+	}
+	if got := anyAppCallTimeout("screenshot"); got != defaultAnyAppCallTimeout {
+		t.Errorf("screenshot timeout = %v", got)
+	}
+}
