@@ -282,3 +282,21 @@ func TestAnyAppInputToolsGetTimeForConsent(t *testing.T) {
 		t.Errorf("screenshot timeout = %v", got)
 	}
 }
+
+func TestSharedAnyAppClientReusesHelper(t *testing.T) {
+	binary := anyAppTestBackend(t)
+	client := sharedAnyAppClient(binary)
+	defer client.stopLocked()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := client.callTool(ctx, "echo", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	pid := client.cmd.Process.Pid
+	if _, err := sharedAnyAppClient(binary).callTool(ctx, "echo", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := sharedAnyAppClient(binary).cmd.Process.Pid; got != pid {
+		t.Fatalf("helper restarted: %d != %d", got, pid)
+	}
+}

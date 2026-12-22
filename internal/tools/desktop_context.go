@@ -49,7 +49,7 @@ func desktopGetContext(ctx context.Context, raw json.RawMessage, session session
 	if !ok {
 		return nil, fmt.Errorf("desktop context requires the Any App backend")
 	}
-	client := &anyAppClient{binary: binary}
+	client := sharedAnyAppClient(binary)
 	call := func(name string, args any) (any, []map[string]any, error) {
 		b, _ := json.Marshal(args)
 		v, err := client.callTool(ctx, name, b)

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/registry"
@@ -57,7 +58,7 @@ func registerAnyApp(r *registry.Registry) {
 	if err != nil || len(specs) == 0 {
 		return
 	}
-	client := &anyAppClient{binary: binary}
+	client := sharedAnyAppClient(binary)
 	for _, spec := range specs {
 		spec := spec
 		if spec.Name == "" {
@@ -94,6 +95,25 @@ func registerAnyApp(r *registry.Registry) {
 			_ = r.Add(tool)
 		}
 	}
+}
+
+var (
+	anyAppClientsMu sync.Mutex
+	anyAppClients   = map[string]*anyAppClient{}
+)
+
+// sharedAnyAppClient returns the one long-lived helper client for a binary.
+// A client per call would start a new helper each time, leave it running, and
+// lose any desktop consent the previous one held.
+func sharedAnyAppClient(binary string) *anyAppClient {
+	anyAppClientsMu.Lock()
+	defer anyAppClientsMu.Unlock()
+	client := anyAppClients[binary]
+	if client == nil {
+		client = &anyAppClient{binary: binary}
+		anyAppClients[binary] = client
+	}
+	return client
 }
 
 func isComputerUseCompatibilityAlias(name string) bool {

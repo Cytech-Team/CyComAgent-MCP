@@ -284,7 +284,7 @@ func queryFocusedApp(ctx context.Context, query string, max int, shellShape bool
 	if !ok {
 		return nil, fmt.Errorf("Any App accessibility backend unavailable")
 	}
-	client := &anyAppClient{binary: binary}
+	client := sharedAnyAppClient(binary)
 	args := map[string]any{"include_screenshot": false, "verbose": false, "max_nodes": max}
 	result, err := client.callTool(ctx, "get_app_state", mustDesktopJSON(args))
 	if err != nil {

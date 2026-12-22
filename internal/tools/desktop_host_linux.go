@@ -466,23 +466,12 @@ func stripANSI(s string) string {
 	return out.String()
 }
 
-var (
-	hostAnyAppMu     sync.Mutex
-	hostAnyAppClient *anyAppClient
-)
-
 func sharedHostAnyAppClient() (*anyAppClient, error) {
-	hostAnyAppMu.Lock()
-	defer hostAnyAppMu.Unlock()
-	if hostAnyAppClient != nil {
-		return hostAnyAppClient, nil
-	}
 	binary, ok := anyAppBackendPath()
 	if !ok {
 		return nil, fmt.Errorf("Any App backend is not installed")
 	}
-	hostAnyAppClient = &anyAppClient{binary: binary}
-	return hostAnyAppClient, nil
+	return sharedAnyAppClient(binary), nil
 }
 
 func listHostWindows(ctx context.Context) ([]hostWindow, *hostWindow, error) {

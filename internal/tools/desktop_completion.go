@@ -441,7 +441,7 @@ func appQueryUI(ctx context.Context, raw json.RawMessage) (any, error) {
 	if in.WindowID != "" {
 		args["window_id"] = in.WindowID
 	}
-	client := &anyAppClient{binary: binary}
+	client := sharedAnyAppClient(binary)
 	result, e := client.callTool(ctx, "get_app_state", mustDesktopJSON(args))
 	if e != nil {
 		return nil, e
@@ -513,7 +513,7 @@ func listKDEWindows(ctx context.Context) ([]map[string]any, error) {
 	if !ok {
 		return nil, fmt.Errorf("window backend unavailable")
 	}
-	client := &anyAppClient{binary: binary}
+	client := sharedAnyAppClient(binary)
 	v, e := client.callTool(ctx, "list_windows", json.RawMessage(`{}`))
 	if e != nil {
 		return nil, e
@@ -595,7 +595,7 @@ func windowControl(ctx context.Context, raw json.RawMessage) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("Any App window activation backend unavailable")
 		}
-		client := &anyAppClient{binary: binary}
+		client := sharedAnyAppClient(binary)
 		args := map[string]any{"reason": "KWin window_control focus"}
 		if pid := intValue(selected["pid"]); pid > 0 {
 			args["pid"] = pid
