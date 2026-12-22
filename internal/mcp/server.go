@@ -85,12 +85,23 @@ func (s *Server) Metrics() map[string]uint64 {
 }
 
 func (s *Server) HTTPHandler(token string) http.Handler {
+	return s.HTTPHandlerWithAuth(token, nil, "")
+}
+
+// HTTPHandlerWithAuth also accepts requests that bearer approves. When bearer
+// is set, authentication is mandatory even if no static token is configured,
+// and challenge is returned in WWW-Authenticate.
+func (s *Server) HTTPHandlerWithAuth(token string, bearer func(*http.Request) bool, challenge string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !validOrigin(r) {
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}
-		if token != "" && !validToken(r, token) {
+		static := token != "" && validToken(r, token)
+		if (token != "" || bearer != nil) && !static && !(bearer != nil && bearer(r)) {
+			if challenge != "" {
+				w.Header().Set("WWW-Authenticate", challenge)
+			}
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

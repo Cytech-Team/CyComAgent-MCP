@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,9 +22,11 @@ import (
 
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/audit"
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/buildinfo"
+	"github.com/Cytech-Team/CyComAgent-MCP/internal/oauth"
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/platform"
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/runtime"
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/sessionbridge"
+	"github.com/Cytech-Team/CyComAgent-MCP/internal/tools"
 )
 
 func main() {
@@ -40,6 +43,10 @@ func main() {
 	hostLeaseGuard := flag.Int("host-lease-guard", 0, "internal: host lease process-group guard")
 	hostLeaseGuardStart := flag.Uint64("host-lease-guard-start", 0, "internal: guarded process start ticks")
 	hostLeaseGuardUntil := flag.Int64("host-lease-guard-until", 0, "internal: guard deadline unix seconds")
+	publicURL := flag.String("public-url", envOr("CYCOM_PUBLIC_URL", ""), "https origin served by a tunnel; enables OAuth with a one-time passcode")
+	redirectHosts := flag.String("oauth-redirect-hosts", envOr("CYCOM_OAUTH_REDIRECT_HOSTS", ""), "extra comma-separated OAuth client hosts")
+	showPasscode := flag.Bool("oauth-passcode", false, "print the pending pairing passcode and exit")
+	revokeAll := flag.Bool("oauth-revoke-all", false, "revoke every OAuth token and exit")
 	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVer {
@@ -48,6 +55,21 @@ func main() {
 	}
 	if *hostLeaseGuard > 0 {
 		runHostLeaseGuard(*hostLeaseGuard, *hostLeaseGuardStart, *hostLeaseGuardUntil)
+		return
+	}
+	if *showPasscode {
+		msg, err := oauth.PendingPasscode(*stateDir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(msg)
+		return
+	}
+	if *revokeAll {
+		if err := oauth.RevokeAll(filepath.Join(*stateDir, "oauth")); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("all OAuth tokens revoked")
 		return
 	}
 	if *sessionBridge {
@@ -90,7 +112,14 @@ func main() {
 			log.Fatal(err)
 		}
 	case "http":
-		runHTTP(rt, *addr, *token)
+		var auth *oauth.Server
+		if *publicURL != "" {
+			auth, err = oauth.New(oauth.Config{PublicURL: *publicURL, StateDir: *stateDir, ExtraHosts: splitList(*redirectHosts), Notify: oauth.DesktopNotify(tools.DesktopEnvironment)})
+			if err != nil {
+				log.Fatal(err)
+			}
+		}
+		runHTTP(rt, *addr, *token, auth)
 	default:
 		log.Fatalf("unsupported mode %q", *mode)
 	}
@@ -162,9 +191,14 @@ func groupTraceEvents(events []audit.Event, rawQuery, traceFilter string) []trac
 	return out
 }
 
-func runHTTP(rt *runtime.Runtime, addr, token string) {
+func runHTTP(rt *runtime.Runtime, addr, token string, auth *oauth.Server) {
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", rt.MCP().HTTPHandler(token))
+	if auth == nil {
+		mux.Handle("/mcp", rt.MCP().HTTPHandler(token))
+	} else {
+		mux.Handle("/mcp", rt.MCP().HTTPHandlerWithAuth(token, auth.Valid, auth.Challenge()))
+		auth.Register(mux)
+	}
 	mux.HandleFunc("/livez", rt.Livez)
 	mux.HandleFunc("/readyz", rt.Readyz)
 	mux.HandleFunc("/health", rt.Health)
@@ -249,7 +283,11 @@ func runHTTP(rt *runtime.Runtime, addr, token string) {
 	mux.HandleFunc("/inspector", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusTemporaryRedirect) })
 	mux.HandleFunc("/inspector/assets/", inspectorV2Asset)
 	mux.HandleFunc("/inspector/events", inspectorEventsHandler(rt, token))
-	srv := &http.Server{Addr: addr, Handler: securityHeaders(requestLog(mux)), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 0, WriteTimeout: 0, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
+	var handler http.Handler = mux
+	if auth != nil {
+		handler = tunnelGuard(mux)
+	}
+	srv := &http.Server{Addr: addr, Handler: securityHeaders(requestLog(handler)), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 0, WriteTimeout: 0, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
 	stop := make(chan os.Signal, 2)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -361,6 +399,32 @@ func securityHeaders(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// tunnelGuard limits non-loopback Host names to MCP and OAuth, so dashboards
+// and health data stay local even when a tunnel forwards every path.
+func tunnelGuard(next http.Handler) http.Handler {
+	public := map[string]bool{"/mcp": true}
+	for _, p := range oauth.Paths() {
+		public[p] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		local := runtime.IsLoopbackAddr(net.JoinHostPort(strings.Trim(host, "[]"), "0")) && r.Header.Get("Cf-Connecting-Ip") == ""
+		if !local && !public[r.URL.Path] {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func splitList(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
+}
+
 func envOr(name, fallback string) string {
 	if v := os.Getenv(name); v != "" {
 		return v

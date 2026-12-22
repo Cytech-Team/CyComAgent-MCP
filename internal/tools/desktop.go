@@ -1168,3 +1168,6 @@ func processNameExistsForUID(uid int, wanted string) bool {
 	}
 	return false
 }
+
+// DesktopEnvironment exposes the detected login-session environment.
+func DesktopEnvironment() []string { return desktopEnvironment() }
