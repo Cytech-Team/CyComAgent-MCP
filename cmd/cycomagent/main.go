@@ -248,7 +248,31 @@ func runHTTP(rt *runtime.Runtime, addr, token string) {
 	})
 	mux.HandleFunc("/inspector", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusTemporaryRedirect) })
 	mux.HandleFunc("/inspector/assets/", inspectorV2Asset)
-	mux.HandleFunc("/inspector/events", func(w http.ResponseWriter, req *http.Request) {
+	mux.HandleFunc("/inspector/events", inspectorEventsHandler(rt, token))
+	srv := &http.Server{Addr: addr, Handler: securityHeaders(requestLog(mux)), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 0, WriteTimeout: 0, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
+	stop := make(chan os.Signal, 2)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-stop
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+	log.Printf("CyComAgent-MCP %s listening on http://%s/mcp tools=%d", rt.Version(), addr, len(rt.Registry().List()))
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+}
+
+// inspectorEventsHandler serves audit events to the Inspector UI. It exposes
+// tool names, reasons and errors, so it needs the same token as Mission Control.
+func inspectorEventsHandler(rt *runtime.Runtime, token string) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if token != "" && !validDashboardToken(req, token) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		events, err := inspectorAuditTail(rt, 200)
 		if err != nil {
@@ -268,19 +292,6 @@ func runHTTP(rt *runtime.Runtime, addr, token string) {
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"events": events, "active": active, "self_healing": heal, "now": time.Now().UTC()})
-	})
-	srv := &http.Server{Addr: addr, Handler: securityHeaders(requestLog(mux)), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 0, WriteTimeout: 0, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
-	stop := make(chan os.Signal, 2)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-stop
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-	}()
-	log.Printf("CyComAgent-MCP %s listening on http://%s/mcp tools=%d", rt.Version(), addr, len(rt.Registry().List()))
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
 	}
 }
 

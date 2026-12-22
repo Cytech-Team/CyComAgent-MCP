@@ -116,7 +116,10 @@
     state.fetching=true;
     const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),7000);
     try{
-      const response=await fetch('/inspector/events',{cache:'no-store',signal:controller.signal,credentials:'same-origin'});
+      const request=()=>{const token=sessionStorage.getItem('cycom-token')||'';return fetch('/inspector/events',{cache:'no-store',signal:controller.signal,credentials:'same-origin',headers:token?{'X-CyCom-Token':token}:{}});};
+      let response=await request();
+      // Ask once per page load (again on manual refresh) so polling never loops on a prompt.
+      if(response.status===401&&(manual||!state.askedToken)){state.askedToken=true;clearTimeout(timeout);const entered=window.prompt('CyComAgent API token (kept only for this tab):')||'';if(entered){sessionStorage.setItem('cycom-token',entered);response=await fetch('/inspector/events',{cache:'no-store',credentials:'same-origin',headers:{'X-CyCom-Token':entered}});}}
       if(!response.ok)throw new Error(`HTTP ${response.status}`);
       const payload=await response.json();if(!Array.isArray(payload.events))throw new Error('Invalid audit stream response');
       state.events=payload.events.filter(v=>v&&typeof v==='object');state.active=Array.isArray(payload.active)?payload.active:[];state.healing=payload.self_healing||null;
