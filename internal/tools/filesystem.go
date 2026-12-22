@@ -2,9 +2,11 @@ package tools
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Cytech-Team/CyComAgent-MCP/internal/registry"
 )
@@ -65,12 +68,13 @@ func registerFilesystem(r *registry.Registry) {
 	must(r.Add(registry.Tool{Name: "fs_remove", Description: "Remove a file or directory.", InputSchema: registry.ObjectSchema(map[string]any{
 		"path": registry.String("path to remove"), "recursive": registry.Boolean("allow recursive directory removal"),
 	}, []string{"path"}), Handler: fsRemove, Source: "core", Annotations: map[string]any{"destructiveHint": true}}))
-	must(r.Add(registry.Tool{Name: "fs_search", Description: "Recursively search text files with a regular expression.", InputSchema: registry.ObjectSchema(map[string]any{
-		"root":           registry.String("directory tree to search"),
-		"pattern":        registry.String("regular expression matched against lines"),
-		"name":           registry.String("optional substring required in filename"),
-		"max_results":    registry.Integer("maximum result count"),
-		"max_file_bytes": registry.Integer("skip files larger than this; default 4 MiB"),
+	must(r.Add(registry.Tool{Name: "fs_search", Description: "Recursively search text files with a regular expression. Skips binaries and cache/dependency directories; returns partial results with timed_out=true after 60s.", InputSchema: registry.ObjectSchema(map[string]any{
+		"root":            registry.String("directory tree to search"),
+		"pattern":         registry.String("regular expression matched against lines"),
+		"name":            registry.String("optional substring required in filename"),
+		"max_results":     registry.Integer("maximum result count"),
+		"max_file_bytes":  registry.Integer("skip files larger than this; default 4 MiB"),
+		"include_ignored": registry.Boolean("also search caches, dependency and VCS directories (.git, node_modules, .cache, ...); default false"),
 	}, []string{"root", "pattern"}), Handler: fsSearch, Source: "core", Annotations: map[string]any{"readOnlyHint": true}}))
 	must(r.Add(registry.Tool{Name: "fs_stat", Description: "Inspect a path without changing it.", InputSchema: registry.ObjectSchema(map[string]any{
 		"path": registry.String("path to inspect"),
@@ -111,11 +115,12 @@ type fsRemoveInput struct {
 	Recursive bool   `json:"recursive"`
 }
 type fsSearchInput struct {
-	Root         string `json:"root"`
-	Pattern      string `json:"pattern"`
-	Name         string `json:"name"`
-	MaxResults   int    `json:"max_results"`
-	MaxFileBytes int64  `json:"max_file_bytes"`
+	Root           string `json:"root"`
+	Pattern        string `json:"pattern"`
+	Name           string `json:"name"`
+	MaxResults     int    `json:"max_results"`
+	MaxFileBytes   int64  `json:"max_file_bytes"`
+	IncludeIgnored bool   `json:"include_ignored"`
 }
 type fsPathInput struct {
 	Path string `json:"path"`
@@ -334,6 +339,17 @@ func fsRemove(_ context.Context, raw json.RawMessage) (any, error) {
 	return map[string]any{"path": in.Path, "removed": true}, nil
 }
 
+// fsSearchBudget stays under the ~120s at which callers give up, so a slow
+// search returns what it found instead of nothing.
+var fsSearchBudget = 60 * time.Second
+
+// fsSearchSkipDirs hold caches, dependencies and VCS data that dominate walk time.
+var fsSearchSkipDirs = map[string]bool{
+	".git": true, "node_modules": true, ".cache": true, "__pycache__": true,
+	".venv": true, ".cargo": true, ".rustup": true, ".npm": true,
+	"steamapps": true, "Trash": true,
+}
+
 func fsSearch(ctx context.Context, raw json.RawMessage) (any, error) {
 	var in fsSearchInput
 	if err := decode(raw, &in); err != nil {
@@ -354,25 +370,34 @@ func fsSearch(ctx context.Context, raw json.RawMessage) (any, error) {
 	if maxFile <= 0 || maxFile > 64<<20 {
 		maxFile = 4 << 20
 	}
+	budgetCtx, cancel := context.WithTimeout(ctx, fsSearchBudget)
+	defer cancel()
+
+	root := filepath.Clean(in.Root)
 	matches := make([]map[string]any, 0)
 	truncated := false
-	walkErr := filepath.WalkDir(in.Root, func(path string, d os.DirEntry, err error) error {
+	skipped := 0
+	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+		if err := budgetCtx.Err(); err != nil {
+			return err
 		}
 		if d.IsDir() {
+			// An explicitly requested root is always searched.
+			if path != root && !in.IncludeIgnored && (fsSearchSkipDirs[d.Name()] || path == "/proc" || path == "/sys" || path == "/dev") {
+				skipped++
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if in.Name != "" && !strings.Contains(d.Name(), in.Name) {
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil || info.Size() > maxFile {
+		// Stat follows symlinks. Opening a FIFO or device could block forever.
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
 			return nil
 		}
 		f, err := os.Open(path)
@@ -380,12 +405,19 @@ func fsSearch(ctx context.Context, raw json.RawMessage) (any, error) {
 			return nil
 		}
 		defer f.Close()
-		scan := bufio.NewScanner(f)
-		scan.Buffer(make([]byte, 64<<10), 1<<20)
+		br := bufio.NewReaderSize(f, 8<<10)
+		if head, _ := br.Peek(8 << 10); bytes.IndexByte(head, 0) >= 0 {
+			return nil // binary
+		}
+		scan := bufio.NewScanner(br)
+		scan.Buffer(make([]byte, 4<<10), 1<<20)
 		line := 0
 		for scan.Scan() {
 			line++
-			if re.MatchString(scan.Text()) {
+			if line%1024 == 0 && budgetCtx.Err() != nil {
+				return budgetCtx.Err()
+			}
+			if re.Match(scan.Bytes()) {
 				matches = append(matches, map[string]any{"path": path, "line": line, "text": scan.Text()})
 				if len(matches) >= max {
 					truncated = true
@@ -395,10 +427,15 @@ func fsSearch(ctx context.Context, raw json.RawMessage) (any, error) {
 		}
 		return nil
 	})
+	timedOut := false
 	if walkErr != nil && walkErr != io.EOF {
-		return nil, walkErr
+		// Only our own budget yields partial results; caller cancellation is an error.
+		if ctx.Err() != nil || !errors.Is(walkErr, context.DeadlineExceeded) {
+			return nil, walkErr
+		}
+		timedOut, truncated = true, true
 	}
-	return map[string]any{"matches": matches, "truncated": truncated}, nil
+	return map[string]any{"matches": matches, "truncated": truncated, "timed_out": timedOut, "skipped_dirs": skipped}, nil
 }
 
 func fsStat(_ context.Context, raw json.RawMessage) (any, error) {

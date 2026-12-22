@@ -45,7 +45,7 @@ func registerProcess(r *registry.Registry, deps processDeps) {
 		"privileged":        registry.Boolean("execute through the optional root broker"),
 		"execution_context": executionContext,
 	}
-	must(r.Add(registry.Tool{Name: "process_exec", Description: "Execute a shell command synchronously. Use execution_context=desktop for GUI apps, Polkit-authorized desktop actions, notifications, keyrings, portals, clipboard/compositor commands, or anything that must belong to the active graphical login session.", InputSchema: registry.ObjectSchema(props, []string{"command"}), Source: "core", Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
+	must(r.Add(registry.Tool{Name: "process_exec", Description: "Execute a shell command synchronously. Use execution_context=desktop for GUI apps, Polkit-authorized desktop actions, notifications, keyrings, portals, clipboard/compositor commands, or anything that must belong to the active graphical login session. Callers usually give up after about 120s, so start builds, installs and other long commands with process_spawn and follow them with job_tail.", InputSchema: registry.ObjectSchema(props, []string{"command"}), Source: "core", Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
 		return processExec(ctx, raw, deps.Broker, deps.Session)
 	}}))
 	must(r.Add(registry.Tool{Name: "process_spawn", Description: "Start a persistent background job. Use execution_context=desktop for GUI/session applications so they are born in the active graphical login session rather than the CyComAgent service cgroup.", InputSchema: registry.ObjectSchema(map[string]any{
