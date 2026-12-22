@@ -3,6 +3,8 @@ package targets
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -242,10 +244,14 @@ func (m *Manager) Exec(ctx context.Context, name string, in ExecOptions) (ExecRe
 			return ExecResult{}, err
 		}
 		args := m.sshArgs(t, min(timeout, 30))
+		args = append(args, m.muxArgs(t)...)
 		args = append(args, destination(t), remote)
 		cmd = exec.Command("ssh", args...)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A shared SSH connection holds this command's output pipes until the
+	// remote side finishes, even after the local ssh has been killed.
+	cmd.WaitDelay = time.Second
 	var stdout, stderr capBuffer
 	stdout.limit = max
 	stderr.limit = max
@@ -271,7 +277,7 @@ func (m *Manager) Exec(ctx context.Context, name string, in ExecOptions) (ExecRe
 		res.ExitCode = -1
 		return res, nil
 	}
-	if runErr == nil {
+	if runErr == nil || errors.Is(runErr, exec.ErrWaitDelay) {
 		return res, nil
 	}
 	var ee *exec.ExitError
@@ -346,6 +352,24 @@ func (m *Manager) sshArgs(t Target, connectTimeout int) []string {
 		args = append(args, "-o", o)
 	}
 	return args
+}
+
+// muxArgs lets consecutive commands to one target share an SSH connection.
+// They follow the target's own options because OpenSSH keeps the first value,
+// so a target can opt out with ControlMaster=no. The socket name covers the
+// whole target config, so editing a target never reuses the old connection.
+func (m *Manager) muxArgs(t Target) []string {
+	dir := filepath.Join(filepath.Dir(m.file), "ssh")
+	config, err := json.Marshal(t)
+	// Unix socket paths are short and ssh appends a temporary suffix.
+	if m.file == "" || err != nil || len(dir) > 60 || strings.ContainsAny(dir, " %\"") {
+		return nil
+	}
+	if os.MkdirAll(dir, 0o700) != nil || os.Chmod(dir, 0o700) != nil {
+		return nil
+	}
+	sum := sha256.Sum256(config)
+	return []string{"-o", "ControlMaster=auto", "-o", "ControlPath=" + filepath.Join(dir, hex.EncodeToString(sum[:8])), "-o", "ControlPersist=60"}
 }
 
 func isHostKeyPolicyOption(option string) bool {
