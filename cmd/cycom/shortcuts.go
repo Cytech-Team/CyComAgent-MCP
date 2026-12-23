@@ -197,6 +197,7 @@ func shortcuts() []shortcut {
 		// ---- remote machines + state
 		{"targets", "Remote", "", "List machine targets (local + SSH)", func(s *sctx, _ []string) error { return s.show("target_list", nil) }},
 		{"target", "Remote", "get|probe|rm <name> | add <name> <user@host[:port]> [-i key] | run <name> <cmd...>", "Manage and use SSH targets", cmdTarget},
+		{"tunnel", "Remote", "cloudflare install|setup|quick|start|stop|status|logs|enable|disable|reset", "Expose the runtime through a Cloudflare Tunnel (refuses without CYCOM_TOKEN)", tunnelCmd},
 		{"state", "State", "ls <ns> | get <ns> <key> | put <ns> <key> <value> | rm <ns> <key>", "Durable key/value state", cmdState},
 		// ---- misc
 		{"completion", "CLI", "bash|zsh|fish|powershell", "Print a shell completion script", cmdCompletion},

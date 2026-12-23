@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `cycom tunnel cloudflare` (`install`, `setup`, `quick`, `start`, `stop`, `status`, `logs`, `enable`, `disable`, `reset`) to publish the runtime through a Cloudflare Tunnel. It refuses unless the runtime enforces `CYCOM_TOKEN`, keeps the connector token in a 0600 file and passes it via `TUNNEL_TOKEN`, and supports autostart on Termux (runit) and Linux (systemd). See `docs/TUNNEL.md`.
+
 ## 0.5.1-cycom-desktop-dev (source)
 
 - Add a first-class `cycom desktop` command group for the isolated agent workspace, screenshot capture, pointer/keyboard input, app tests, host leases and tracked host launches.

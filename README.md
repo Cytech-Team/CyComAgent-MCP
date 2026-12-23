@@ -440,6 +440,7 @@ cycom sys ; cycom caps ; cycom policy ; cycom audit -n 50 ; cycom net get https:
 cycom targets ; cycom target add home nam@100.64.0.2:22 -i ~/.ssh/id_ed25519 ; cycom target run home uptime
 cycom state put app flag true ; cycom state get app flag
 cycom tools [filter] ; cycom call system_info '{}' ; echo '{"path":"/tmp"}' | cycom call fs_list -
+cycom tunnel cloudflare setup|start|status|enable   # publish via Cloudflare Tunnel, see docs/TUNNEL.md (needs CYCOM_TOKEN)
 cycom open                 # print/open Mission Control
 cycom accessibility status|install|setup|tree   # no-Shizuku screen capture/UI bridge
 cycom completion bash      # also zsh, fish, powershell
