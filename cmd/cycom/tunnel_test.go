@@ -192,6 +192,7 @@ func TestStartStopWithFakeCloudflared(t *testing.T) {
 	}
 	for i := 0; i < 50 && processAlive(pid); i++ {
 		time.Sleep(50 * time.Millisecond)
+		reapChild(pid)
 	}
 	if processAlive(pid) {
 		t.Error("process still alive after stop")
