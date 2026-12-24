@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.2-cycom-tunnel-dev (source)
 
 - Add `cycom tunnel cloudflare` (`install`, `setup`, `quick`, `start`, `stop`, `status`, `logs`, `enable`, `disable`, `reset`) to publish the runtime through a Cloudflare Tunnel. It refuses unless the runtime enforces `CYCOM_TOKEN`, keeps the connector token in a 0600 file and passes it via `TUNNEL_TOKEN`, and supports autostart on Termux (runit) and Linux (systemd). See `docs/TUNNEL.md`.
 
