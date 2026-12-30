@@ -6,7 +6,7 @@ import (
 )
 
 func TestVersionSource(t *testing.T) {
-	if got := Version(); got != "0.5.2-cycom-tunnel-dev" {
+	if got := Version(); got != "0.5.3-cycom-session-bridge-dev" {
 		t.Fatalf("Version()=%q", got)
 	}
 	if got := FullVersion(); !strings.HasPrefix(got, Version()) {
